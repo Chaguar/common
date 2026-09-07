@@ -85,8 +85,9 @@ func (index *blockIndex) getLastBlockIndexed() (uint64, error) {
 	return decodeBlockNum(blockNumBytes), nil
 }
 
-// serializationNeeds reports what indexBlock below will read out of a serialized block, so
-// that serializeBlock can skip producing the rest. Keep it in step with indexBlock.
+// serializationNeeds reports what indexBlock below and rollback's addIndexEntriesToBeDeleted
+// read out of a serialized block, so that serializeBlock and extractSerializedBlockInfo can skip
+// producing the rest. Keep it in step with both.
 func (index *blockIndex) serializationNeeds() indexNeeds {
 	txIDs := index.isAttributeIndexed(IndexableAttrTxID)
 	return indexNeeds{
