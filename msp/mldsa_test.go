@@ -28,56 +28,12 @@ import (
 )
 
 const (
-	testECDSA  = "ecdsa"
-	testMLDSA  = "mldsa"
-	testMSPID  = "MLDSAMSP"
-	gateErrMsg = "ML-DSA public keys require MSP version 3.1 or later"
+	testECDSA = "ecdsa"
+	testMLDSA = "mldsa"
+	testMSPID = "MLDSAMSP"
 
 	pemTypeCertificate = "CERTIFICATE"
 )
-
-func TestMLDSAVersionGate(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name     string
-		caAlg    string
-		leafAlg  string
-		version  MSPVersion
-		setupErr string
-		idErr    string
-	}{
-		{name: "v3.0 rejects ML-DSA CA", caAlg: testMLDSA, leafAlg: testECDSA, version: MSPv3_0, setupErr: gateErrMsg},
-		{
-			name: "v3.0 rejects ML-DSA identity", caAlg: testECDSA, leafAlg: testMLDSA, version: MSPv3_0,
-			idErr: gateErrMsg,
-		},
-		{name: "v3.0 accepts ECDSA", caAlg: testECDSA, leafAlg: testECDSA, version: MSPv3_0},
-		{name: "v3.1 accepts ML-DSA CA", caAlg: testMLDSA, leafAlg: testECDSA, version: MSPv3_1},
-		{name: "v3.1 accepts ML-DSA identity", caAlg: testECDSA, leafAlg: testMLDSA, version: MSPv3_1},
-		{name: "v3.1 accepts ML-DSA chain", caAlg: testMLDSA, leafAlg: testMLDSA, version: MSPv3_1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			pki := newTestPKI(t, tc.caAlg, tc.leafAlg)
-			mspInst := newTestMSP(t, tc.version)
-
-			err := mspInst.Setup(toMSPConfig(t, pki.fabricConfig()))
-			if tc.setupErr != "" {
-				require.ErrorContains(t, err, tc.setupErr)
-				return
-			}
-			require.NoError(t, err)
-
-			id, err := mspInst.DeserializeIdentity(msppb.NewIdentity(testMSPID, pki.leafPEM))
-			if tc.idErr != "" {
-				require.ErrorContains(t, err, tc.idErr)
-				return
-			}
-			require.NoError(t, err)
-			require.NoError(t, mspInst.Validate(id))
-		})
-	}
-}
 
 func TestMLDSASigningIdentity(t *testing.T) {
 	t.Parallel()
@@ -85,7 +41,7 @@ func TestMLDSASigningIdentity(t *testing.T) {
 		t.Run(caAlg+" CA", func(t *testing.T) {
 			t.Parallel()
 			pki := newTestPKI(t, caAlg, testMLDSA)
-			mspInst := newTestMSP(t, MSPv3_1)
+			mspInst := newTestMSP(t, MSPv3_0)
 			// The private key comes from the KeyMaterial field.
 			conf := pki.fabricConfig()
 			conf.SigningIdentity = pki.signingIdentity(t)
@@ -98,38 +54,24 @@ func TestMLDSASigningIdentity(t *testing.T) {
 			require.NoError(t, err)
 
 			// ML-DSA signs the full message, not its digest.
-			require.NoError(t, mldsa.Verify(pki.leafKey.mldsa, msg, sig, nil))
+			pub, ok := pki.leafKey.Public().(*mldsa.PublicKey)
+			require.True(t, ok)
+			require.NoError(t, mldsa.Verify(pub, msg, sig, nil))
 
 			id, err := mspInst.DeserializeIdentity(msppb.NewIdentity(testMSPID, pki.leafPEM))
 			require.NoError(t, err)
+			require.NoError(t, mspInst.Validate(id))
 			require.NoError(t, id.Verify(msg, sig))
 			require.ErrorContains(t, id.Verify([]byte("tampered"), sig), "The signature is invalid")
 		})
 	}
 }
 
-func TestSanitizeECDSASignedCertNonECDSAParent(t *testing.T) {
-	t.Parallel()
-	sk, err := mldsa.GenerateKey(mldsa.MLDSA44())
-	require.NoError(t, err)
-
-	cert := &x509.Certificate{SignatureAlgorithm: x509.ECDSAWithSHA256}
-	parent := &x509.Certificate{PublicKey: sk.PublicKey()}
-	_, err = sanitizeECDSASignedCert(cert, parent)
-	require.ErrorContains(t, err, "ECDSA-signed certificate has a *mldsa.PublicKey parent public key")
-}
-
 type testPKI struct {
 	caPEM    []byte
 	adminPEM []byte
 	leafPEM  []byte
-	leafKey  *mldsaOrECDSAKey
-}
-
-// mldsaOrECDSAKey is a test key and, for ML-DSA, its public key.
-type mldsaOrECDSAKey struct {
-	signer crypto.Signer
-	mldsa  *mldsa.PublicKey
+	leafKey  crypto.Signer
 }
 
 type testIssuer struct {
@@ -151,17 +93,17 @@ func newTestPKI(t *testing.T, caAlg, leafAlg string) *testPKI {
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature | x509.KeyUsageCRLSign,
 		SubjectKeyId:          []byte{1, 2, 3, 4},
 	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caKey.signer.Public(), caKey.signer)
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caKey.Public(), caKey)
 	require.NoError(t, err)
 	caCert, err := x509.ParseCertificate(caDER)
 	require.NoError(t, err)
 
-	issuer := &testIssuer{cert: caCert, key: caKey.signer}
+	issuer := &testIssuer{cert: caCert, key: caKey}
 	leafKey := newTestKey(t, leafAlg)
 	return &testPKI{
 		caPEM:    pemCert(caDER),
-		adminPEM: newTestLeaf(t, issuer, newTestKey(t, testECDSA).signer, "admin"),
-		leafPEM:  newTestLeaf(t, issuer, leafKey.signer, "leaf"),
+		adminPEM: newTestLeaf(t, issuer, newTestKey(t, testECDSA), "admin"),
+		leafPEM:  newTestLeaf(t, issuer, leafKey, "leaf"),
 		leafKey:  leafKey,
 	}
 }
@@ -176,7 +118,7 @@ func (p *testPKI) fabricConfig() *msppb.FabricMSPConfig {
 
 func (p *testPKI) signingIdentity(t *testing.T) *m.SigningIdentityInfo {
 	t.Helper()
-	keyDER, err := x509.MarshalPKCS8PrivateKey(p.leafKey.signer)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(p.leafKey)
 	require.NoError(t, err)
 	return &m.SigningIdentityInfo{
 		PublicSigner: p.leafPEM,
@@ -203,16 +145,16 @@ func newTestMSP(t *testing.T, version MSPVersion) MSP { //nolint:ireturn // the 
 	return mspInst
 }
 
-func newTestKey(t *testing.T, alg string) *mldsaOrECDSAKey {
+func newTestKey(t *testing.T, alg string) crypto.Signer {
 	t.Helper()
 	if alg == testMLDSA {
 		key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 		require.NoError(t, err)
-		return &mldsaOrECDSAKey{signer: key, mldsa: key.PublicKey()}
+		return key
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	return &mldsaOrECDSAKey{signer: key}
+	return key
 }
 
 func newTestLeaf(t *testing.T, issuer *testIssuer, key crypto.Signer, cn string) []byte {

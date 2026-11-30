@@ -146,7 +146,7 @@ func parsePrivateKey(der []byte) (crypto.PrivateKey, error) {
 	// OpenSSL 1.0.0 generates PKCS#8 keys.
 	if key, err := x509.ParsePKCS8PrivateKey(der); err == nil {
 		switch key := key.(type) {
-		// Fabric only supports ECDSA at the moment.
+		// Fabric supports ECDSA, ed25519, and ML-DSA.
 		case *ecdsa.PrivateKey:
 			return key, nil
 		case ed25519.PrivateKey:

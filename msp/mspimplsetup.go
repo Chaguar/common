@@ -102,10 +102,6 @@ func (msp *bccspmsp) setupCrypto(conf *msppb.FabricMSPConfig) error {
 
 	msp.supportedPublicKeyAlgorithms = make(map[x509.PublicKeyAlgorithm]bool)
 	msp.supportedPublicKeyAlgorithms[x509.ECDSA] = true
-	// Set before the CAs are loaded, so that the ML-DSA check applies to them.
-	if msp.version >= MSPv3_1 {
-		msp.supportedPublicKeyAlgorithms[x509.MLDSA] = true
-	}
 
 	return nil
 }
@@ -695,6 +691,7 @@ func (msp *bccspmsp) setupV3(conf *msppb.FabricMSPConfig) error {
 	}
 
 	msp.supportedPublicKeyAlgorithms[x509.Ed25519] = true
+	msp.supportedPublicKeyAlgorithms[x509.MLDSA] = true
 
 	err = msp.postSetupV142(conf)
 	if err != nil {

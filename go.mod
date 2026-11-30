@@ -15,7 +15,7 @@ require (
 	github.com/expr-lang/expr v1.17.8
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/hyperledger/SmartBFT v1.0.2
-	github.com/hyperledger/fabric-lib-go v1.1.5
+	github.com/hyperledger/fabric-lib-go v1.1.6
 	github.com/hyperledger/fabric-protos-go-apiv2 v0.3.7
 	github.com/onsi/ginkgo/v2 v2.32.2
 	github.com/onsi/gomega v1.43.0
@@ -122,5 +122,3 @@ require (
 	gotest.tools/gotestsum v1.13.0 // indirect
 	mvdan.cc/gofumpt v0.9.2 // indirect
 )
-
-replace github.com/hyperledger/fabric-lib-go => github.com/adecaro/fabric-lib-go v1.1.6-0.20261126162234-dd17b7384a7e
