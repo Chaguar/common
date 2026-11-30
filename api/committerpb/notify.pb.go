@@ -368,6 +368,10 @@ type TxEvent struct {
 	// Included only if include_read_write_sets is true and status is COMMITTED.
 	// Namespace filtering follows namespaces. Pair each version with its original
 	// write value by namespace ID and key, not by list position.
+	// Blind-write versions may be absent after recovery or replay. For each original
+	// blind write without a reported version, treat its version as unknown, not zero,
+	// and invalidate any cached version for that key. Query current state when an exact
+	// current value/version pair is required.
 	CommittedWriteVersions []*NamespaceWriteVersions `protobuf:"bytes,6,rep,name=committed_write_versions,json=committedWriteVersions,proto3" json:"committed_write_versions,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
