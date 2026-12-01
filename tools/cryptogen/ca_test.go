@@ -8,6 +8,9 @@ package cryptogen
 
 import (
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"net"
 	"os"
@@ -50,7 +53,7 @@ func TestLoadCertificateECDSA(t *testing.T) {
 	caDir := path.Join(testDir, "ca")
 	rootCA := defaultCA(t, caTstCA3Name, caDir)
 
-	cert, err := rootCA.signCertificate(certDir, caTestName3, signCertParams{
+	cert, err := rootCA.SignCertificate(certDir, caTestName3, SignCertParams{
 		PublicKey:   &priv.PublicKey,
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
@@ -142,7 +145,7 @@ func TestGenerateSignCertificate(t *testing.T) {
 	caDir := filepath.Join(testDir, "ca")
 	rootCA := defaultCA(t, caTestCA2Name, caDir)
 
-	cert, err := rootCA.signCertificate(certDir, caTestName, signCertParams{
+	cert, err := rootCA.SignCertificate(certDir, caTestName, SignCertParams{
 		PublicKey:   &priv.PublicKey,
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
@@ -153,7 +156,7 @@ func TestGenerateSignCertificate(t *testing.T) {
 		cert.KeyUsage)
 	require.Contains(t, cert.ExtKeyUsage, x509.ExtKeyUsageAny)
 
-	cert, err = rootCA.signCertificate(certDir, caTestName, signCertParams{
+	cert, err = rootCA.SignCertificate(certDir, caTestName, SignCertParams{
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{},
 		PublicKey:   &priv.PublicKey,
@@ -163,7 +166,7 @@ func TestGenerateSignCertificate(t *testing.T) {
 
 	// make sure ous are correctly set
 	ous := []string{"TestOU", "PeerOU"}
-	cert, err = rootCA.signCertificate(certDir, caTestName, signCertParams{
+	cert, err = rootCA.SignCertificate(certDir, caTestName, SignCertParams{
 		OrgUnits:  ous,
 		KeyUsage:  x509.KeyUsageDigitalSignature,
 		PublicKey: &priv.PublicKey,
@@ -174,7 +177,7 @@ func TestGenerateSignCertificate(t *testing.T) {
 
 	// make sure sans are correctly set
 	sans := []string{caTestName2, caTestName3, caTestIP}
-	cert, err = rootCA.signCertificate(certDir, caTestName, signCertParams{
+	cert, err = rootCA.SignCertificate(certDir, caTestName, SignCertParams{
 		AlternateNames: sans,
 		KeyUsage:       x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:    []x509.ExtKeyUsage{},
@@ -190,7 +193,7 @@ func TestGenerateSignCertificate(t *testing.T) {
 	pemFile := filepath.Join(certDir, caTestName+"-cert.pem")
 	require.FileExists(t, pemFile)
 
-	_, err = rootCA.signCertificate(certDir, "empty/CA", signCertParams{
+	_, err = rootCA.SignCertificate(certDir, "empty/CA", SignCertParams{
 		KeyUsage:    x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 		PublicKey:   &priv.PublicKey,
@@ -198,11 +201,11 @@ func TestGenerateSignCertificate(t *testing.T) {
 	require.Error(t, err, "Bad name should fail")
 
 	// use an empty CA to test error path
-	badCA := &caParams{
+	badCA := &CAParams{
 		Name:     "badCA",
 		SignCert: &x509.Certificate{},
 	}
-	_, err = badCA.signCertificate(certDir, caTestName, signCertParams{
+	_, err = badCA.SignCertificate(certDir, caTestName, SignCertParams{
 		KeyUsage:    x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 		PublicKey:   &ecdsa.PublicKey{},
@@ -210,9 +213,88 @@ func TestGenerateSignCertificate(t *testing.T) {
 	require.Error(t, err, "Empty CA should not be able to sign")
 }
 
-func defaultCA(t *testing.T, name, caDir string) *caParams {
+func TestLoadCA(t *testing.T) {
+	t.Parallel()
+	for _, keyAlg := range []string{ECDSA, ED25519} {
+		t.Run(keyAlg, func(t *testing.T) {
+			t.Parallel()
+			caDir := t.TempDir()
+			rootCA := buildTestCA(t, caTestCAName, caDir, keyAlg)
+
+			loadedCA, err := LoadCA(caDir)
+			require.NoError(t, err)
+			require.True(t, rootCA.SignCert.Equal(loadedCA.SignCert))
+
+			// The loaded CA takes its subject from its certificate, so the certificates it issues have the
+			// same subject as the certificates the CA issued when it was built.
+			require.Equal(t, caTestCAName, loadedCA.Name)
+			require.Equal(t, caTestCAName, loadedCA.Organization)
+			require.Equal(t, caTestCountry, loadedCA.Country)
+			require.Equal(t, caTestProvince, loadedCA.Province)
+			require.Equal(t, caTestLocality, loadedCA.Locality)
+			require.Equal(t, caTestOrganizationalUnit, loadedCA.OrganizationalUnit)
+			require.Equal(t, caTestStreetAddress, loadedCA.StreetAddress)
+			require.Equal(t, caTestPostalCode, loadedCA.PostalCode)
+
+			priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			require.NoError(t, err)
+			cert, err := loadedCA.SignCertificate(t.TempDir(), caTestName, SignCertParams{
+				OrgUnits:  []string{OrdererOU},
+				KeyUsage:  x509.KeyUsageDigitalSignature,
+				PublicKey: &priv.PublicKey,
+			})
+			require.NoError(t, err)
+			require.NoError(t, cert.CheckSignatureFrom(rootCA.SignCert))
+			// DER sorts the values of a subject attribute, so the order of the OUs is not preserved.
+			require.ElementsMatch(t, []string{caTestOrganizationalUnit, OrdererOU}, cert.Subject.OrganizationalUnit)
+		})
+	}
+}
+
+func TestLoadCAErrors(t *testing.T) {
+	t.Parallel()
+	caCert := defaultCA(t, caTestCAName, t.TempDir()).SignCert.Raw
+
+	// Each directory lacks one of the CA's files, or holds the CA's certificate with an RSA key.
+	keyOnlyDir := t.TempDir()
+	_, err := generatePrivateKey(keyOnlyDir, ECDSA)
+	require.NoError(t, err)
+	certOnlyDir := t.TempDir()
+	require.NoError(t, writePEM(x509FilePath(certOnlyDir, caTestCAName), CertType, caCert))
+	rsaKeyDir := t.TempDir()
+	require.NoError(t, writePEM(x509FilePath(rsaKeyDir, caTestCAName), CertType, caCert))
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	rsaKeyDER, err := x509.MarshalPKCS8PrivateKey(rsaKey)
+	require.NoError(t, err)
+	require.NoError(t, writePEM(filepath.Join(rsaKeyDir, PrivateKeyFile), PrivateKeyType, rsaKeyDER))
+
+	for _, tc := range []struct {
+		name   string
+		caDir  string
+		errMsg string
+	}{
+		{name: "missing directory", caDir: filepath.Join(t.TempDir(), "missing"), errMsg: "no such file or directory"},
+		{name: "missing certificate", caDir: keyOnlyDir, errMsg: "no 'CERTIFICATE' PEM blocks"},
+		{name: "missing key", caDir: certOnlyDir, errMsg: "no 'PRIVATE KEY' PEM blocks"},
+		{name: "unsupported key", caDir: rsaKeyDir, errMsg: "ECDSA, ed25519, or ML-DSA"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := LoadCA(tc.caDir)
+			require.ErrorContains(t, err, tc.errMsg)
+		})
+	}
+}
+
+func defaultCA(t *testing.T, name, caDir string) *CAParams {
 	t.Helper()
-	rootCA := caParams{
+	return buildTestCA(t, name, caDir, ECDSA)
+}
+
+func buildTestCA(t *testing.T, name, caDir, keyAlg string) *CAParams {
+	t.Helper()
+	rootCA := CAParams{
 		Organization:       name,
 		Name:               name,
 		Country:            caTestCountry,
@@ -221,9 +303,9 @@ func defaultCA(t *testing.T, name, caDir string) *caParams {
 		OrganizationalUnit: caTestOrganizationalUnit,
 		StreetAddress:      caTestStreetAddress,
 		PostalCode:         caTestPostalCode,
-		KeyAlgorithm:       ECDSA,
+		KeyAlgorithm:       keyAlg,
 	}
-	err := buildCA(caDir, &rootCA)
+	err := BuildCA(caDir, &rootCA)
 	require.NoError(t, err, "Error generating CA")
 	return &rootCA
 }

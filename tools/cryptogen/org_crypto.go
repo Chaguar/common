@@ -255,7 +255,7 @@ func (c *orgCryptoTree) extendOrg() error {
 	}
 	// The organization keeps its CAs, so extending it with another CA algorithm would issue the new
 	// keys under CAs of the old one.
-	for _, ca := range []*caParams{signCA, tlsCA} {
+	for _, ca := range []*CAParams{signCA, tlsCA} {
 		alg := publicKeyAlgorithm(ca.SignCert.PublicKey)
 		if alg != s.CA.PublicKeyAlgorithm {
 			return errors.Newf("organization %s: CA %s has key algorithm %q, but the config sets %q",

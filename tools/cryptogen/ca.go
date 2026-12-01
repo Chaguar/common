@@ -24,8 +24,10 @@ import (
 	"github.com/cockroachdb/errors"
 )
 
-// caParams describes a CA for crypto generation.
-type caParams struct {
+// CAParams describes a CA for crypto generation.
+// Create a new CA with BuildCA, or load an existing one with LoadCA, then issue certificates with
+// SignCertificate.
+type CAParams struct {
 	Organization       string
 	Name               string
 	Country            string
@@ -36,14 +38,17 @@ type caParams struct {
 	PostalCode         string
 	KeyAlgorithm       string
 
-	// These fields are filled by the buildCA() method.
+	// These fields are filled by BuildCA and LoadCA.
 	Signer   crypto.Signer
 	SignCert *x509.Certificate
 }
 
-// signCertParams describes the parameters for the signCertificate() method.
-type signCertParams struct {
-	OrgUnits       []string
+// SignCertParams describes the parameters for the SignCertificate method.
+type SignCertParams struct {
+	// OrgUnits are appended to the CA's organizational unit in the certificate subject.
+	OrgUnits []string
+	// AlternateNames are the subject alternative names; each is added as an IP address if it parses as one,
+	// and as a DNS name otherwise.
 	AlternateNames []string
 	KeyUsage       x509.KeyUsage
 	ExtKeyUsage    []x509.ExtKeyUsage
@@ -58,8 +63,8 @@ type certParams struct {
 }
 
 // caFromSpec creates a CA from a node spec, generates, and saves the signing key pair in baseDir/name.
-func caFromSpec(baseDir, orgName, namePrefix string, s *NodeSpec) (*caParams, error) {
-	newCA := &caParams{
+func caFromSpec(baseDir, orgName, namePrefix string, s *NodeSpec) (*CAParams, error) {
+	newCA := &CAParams{
 		Organization:       orgName,
 		Name:               namePrefix + s.CommonName,
 		Country:            s.Country,
@@ -70,12 +75,14 @@ func caFromSpec(baseDir, orgName, namePrefix string, s *NodeSpec) (*caParams, er
 		PostalCode:         s.PostalCode,
 		KeyAlgorithm:       s.PublicKeyAlgorithm,
 	}
-	err := buildCA(baseDir, newCA)
+	err := BuildCA(baseDir, newCA)
 	return newCA, err
 }
 
-// buildCA generates and saves the signing key pair in baseDir/name.
-func buildCA(baseDir string, ca *caParams) error {
+// BuildCA generates a new self-signed CA from the subject fields of ca.
+// It saves the private key to baseDir/priv_sk and the certificate to baseDir/<ca.Name>-cert.pem,
+// and fills ca.Signer and ca.SignCert.
+func BuildCA(baseDir string, ca *CAParams) error {
 	err := os.MkdirAll(baseDir, 0o750)
 	if err != nil {
 		return errors.Wrapf(err, "cannot create directory %s", baseDir)
@@ -118,7 +125,28 @@ func buildCA(baseDir string, ca *caParams) error {
 	return err
 }
 
-func loadCA(caDir string, spec *OrgSpec, name string) (*caParams, error) {
+// LoadCA loads an existing CA from caDir, which holds its PEM certificate and its PEM PKCS8 private key, as BuildCA
+// saves them. The CA takes its subject fields from its certificate, so the certificates it issues have the same
+// subject as the certificates it issued when it was built.
+func LoadCA(caDir string) (*CAParams, error) {
+	ca, err := loadCA(caDir, &OrgSpec{}, "")
+	if err != nil {
+		return nil, err
+	}
+	// loadCA takes the subject fields from a crypto config spec. There is none here, so take them from the certificate.
+	subject := ca.SignCert.Subject
+	ca.Organization = firstOrEmpty(subject.Organization)
+	ca.Name = subject.CommonName
+	ca.Country = firstOrEmpty(subject.Country)
+	ca.Province = firstOrEmpty(subject.Province)
+	ca.Locality = firstOrEmpty(subject.Locality)
+	ca.OrganizationalUnit = firstOrEmpty(subject.OrganizationalUnit)
+	ca.StreetAddress = firstOrEmpty(subject.StreetAddress)
+	ca.PostalCode = firstOrEmpty(subject.PostalCode)
+	return ca, nil
+}
+
+func loadCA(caDir string, spec *OrgSpec, name string) (*CAParams, error) {
 	privateKey, err := loadPrivateKey(caDir)
 	if err != nil {
 		return nil, err
@@ -127,7 +155,7 @@ func loadCA(caDir string, spec *OrgSpec, name string) (*caParams, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &caParams{
+	return &CAParams{
 		Name:               name,
 		Signer:             newSignerFromPrivateKey(privateKey),
 		SignCert:           cert,
@@ -140,8 +168,17 @@ func loadCA(caDir string, spec *OrgSpec, name string) (*caParams, error) {
 	}, nil
 }
 
-// signCertificate creates a signed certificate based on a built-in template and saves it in baseDir/name.
-func (ca *caParams) signCertificate(baseDir, name string, p signCertParams) (*x509.Certificate, error) {
+// firstOrEmpty returns the first value of a certificate subject field, or "" if the field has no value.
+func firstOrEmpty(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+// SignCertificate issues a certificate for p.PublicKey with the common name name, signed by the CA.
+// It saves the certificate to baseDir/<name>-cert.pem and returns it.
+func (ca *CAParams) SignCertificate(baseDir, name string, p SignCertParams) (*x509.Certificate, error) {
 	template := x509Template()
 	template.KeyUsage = p.KeyUsage
 	template.ExtKeyUsage = p.ExtKeyUsage
@@ -205,7 +242,7 @@ func subjectTemplate() pkix.Name {
 }
 
 // subjectTemplateAdditional additional for X509 subject.
-func subjectTemplateAdditional(ca *caParams) pkix.Name {
+func subjectTemplateAdditional(ca *CAParams) pkix.Name {
 	name := subjectTemplate()
 	if len(ca.Country) > 0 {
 		name.Country = []string{ca.Country}
