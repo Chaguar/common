@@ -327,6 +327,10 @@ Capabilities:
   Application: &ApplicationCapabilities {}
 ```
 
+To generate ML-DSA (FIPS 204) material, set `PublicKeyAlgorithm` in the cryptogen
+config (see `sampleconfig/config_crypto.yaml`) to `mldsa44`, `mldsa65`, or `mldsa87`.
+ML-DSA needs Go 1.27 or later.
+
 ---
 
 ### 5.3 Application
