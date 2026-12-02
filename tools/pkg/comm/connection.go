@@ -16,11 +16,12 @@ import (
 
 	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/msp"
+	"github.com/Chaguar/common/utils/connection"
 )
 
 var commLogger = flogging.MustGetLogger("comm")
 
-// CredentialSupport type manages credentials used for gRPC client connections
+// CredentialSupport type manages credentials used for gRPC client connections.
 type CredentialSupport struct {
 	mutex             sync.RWMutex
 	appRootCAsByChain map[string][][]byte
@@ -64,10 +65,8 @@ func (cs *CredentialSupport) GetPeerCredentials() credentials.TransportCredentia
 	}
 
 	certPool := x509.NewCertPool()
-	for _, appRootCA := range appRootCAs {
-		if !certPool.AppendCertsFromPEM(appRootCA) {
-			commLogger.Warningf("Failed adding certificates to peer's client TLS trust pool")
-		}
+	if !connection.ExtendCertPool(certPool, appRootCAs...) {
+		commLogger.Warningf("Failed adding certificates to peer's client TLS trust pool")
 	}
 
 	return credentials.NewTLS(&tls.Config{
