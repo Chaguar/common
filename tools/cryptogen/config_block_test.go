@@ -7,9 +7,14 @@ SPDX-License-Identifier: Apache-2.0
 package cryptogen
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -841,4 +846,201 @@ func TestCreateOrExtendProfileWithCrypto_ConsenterMappingFields(t *testing.T) {
 	require.Equal(t, "node.example.com", c.Host)
 	require.Equal(t, uint32(5000), c.Port)
 	require.Equal(t, "my-orderer-org", c.MSPID)
+}
+
+func TestCreateOrExtendConfigBlockWithCrypto_PublicKeyAlgorithm(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		keyAlg      string
+		expectedAlg x509.PublicKeyAlgorithm
+		mldsaParams mldsa.Parameters
+	}{
+		{keyAlg: "", expectedAlg: x509.ECDSA},
+		{keyAlg: ECDSA, expectedAlg: x509.ECDSA},
+		{keyAlg: ED25519, expectedAlg: x509.Ed25519},
+		{keyAlg: MLDSA44, expectedAlg: x509.MLDSA, mldsaParams: mldsa.MLDSA44()},
+		{keyAlg: MLDSA65, expectedAlg: x509.MLDSA, mldsaParams: mldsa.MLDSA65()},
+		{keyAlg: MLDSA87, expectedAlg: x509.MLDSA, mldsaParams: mldsa.MLDSA87()},
+	} {
+		t.Run("algorithm="+tc.keyAlg, func(t *testing.T) {
+			t.Parallel()
+			target := t.TempDir()
+			peerOrgName := "alg-peer-org"
+			block, err := CreateOrExtendConfigBlockWithCrypto(ConfigBlockParameters{
+				TargetPath:         target,
+				ChannelID:          "alg-chan",
+				EnableNodeOUs:      true,
+				PublicKeyAlgorithm: tc.keyAlg,
+				ArmaMetaBytes:      []byte("arma"),
+				Organizations: []OrganizationParameters{
+					{
+						Name:   ordererOrgName,
+						Domain: ordererOrgName + ".com",
+						OrdererEndpoints: []*types.OrdererEndpoint{
+							{ID: 1, Host: "localhost", Port: 7050, API: []string{types.Broadcast}},
+						},
+						ConsenterNodes: []Node{{CommonName: "consenter", Hostname: "localhost", SANS: sans}},
+						OrdererNodes:   []Node{{CommonName: "router", Hostname: "localhost", SANS: sans}},
+					},
+					{
+						Name:      peerOrgName,
+						Domain:    peerOrgName + ".com",
+						PeerNodes: []Node{{CommonName: "committer", Hostname: "localhost", SANS: sans}},
+					},
+				},
+			})
+			require.NoError(t, err)
+
+			certs, keys := readAllPEM(t, target)
+			require.NotEmpty(t, certs)
+			require.NotEmpty(t, keys)
+			for _, cert := range certs {
+				require.Equalf(t, tc.expectedAlg, cert.PublicKeyAlgorithm, "certificate %s", cert.Subject)
+				if tc.expectedAlg == x509.MLDSA {
+					pub, ok := cert.PublicKey.(*mldsa.PublicKey)
+					require.True(t, ok)
+					require.Equal(t, tc.mldsaParams, pub.Parameters())
+				}
+			}
+			for keyPath, key := range keys {
+				certAlg := publicKeyAlgorithmOf(t, key)
+				require.Equalf(t, tc.expectedAlg, certAlg, "private key %s", keyPath)
+			}
+
+			// The admin and the consenter sign under the config's policies.
+			bundle := readBundle(t, block)
+			ordererOrgDir := filepath.Join(target, OrdererOrganizationsDir, ordererOrgName+".com")
+			admins := loadMSPs(t, msp.DirLoadParameters{
+				MspName: ordererOrgName,
+				MspDir:  filepath.Join(ordererOrgDir, UsersDir, "Admin@"+ordererOrgName+".com", MSPDir),
+			})
+			consenters := loadMSPs(t, msp.DirLoadParameters{
+				MspName: ordererOrgName,
+				MspDir:  filepath.Join(ordererOrgDir, OrdererNodesDir, "consenter", MSPDir),
+			})
+			requireSign(t, bundle, "Orderer/Admins", admins...)
+			requireSign(t, bundle, "Orderer/BlockValidation", consenters...)
+
+			// A peer node and an orderer node complete a mutual TLS handshake.
+			peerOrgDir := filepath.Join(target, PeerOrganizationsDir, peerOrgName+".com")
+			ordererCA := buildCertPool(t, filepath.Join(ordererOrgDir, TLSCaDir, "tls"+ordererOrgName+"-CA-cert.pem"))
+			peerCA := buildCertPool(t, filepath.Join(peerOrgDir, TLSCaDir, "tls"+peerOrgName+"-CA-cert.pem"))
+			address := grpcServer(t, filepath.Join(ordererOrgDir, OrdererNodesDir, "router"), peerCA)
+			healthClient := grpcClient(t, filepath.Join(peerOrgDir, PeerNodesDir, "committer"), ordererCA, address)
+			_, err = healthClient.Check(t.Context(), nil)
+			require.NoError(t, err)
+		})
+	}
+}
+
+// unsupportedKeyAlg is a key algorithm that cryptogen does not support.
+const unsupportedKeyAlg = "rsa"
+
+func TestCreateOrExtendProfileWithCrypto_UnsupportedPublicKeyAlgorithm(t *testing.T) {
+	t.Parallel()
+	target := t.TempDir()
+	_, err := CreateOrExtendProfileWithCrypto(&ConfigBlockParameters{
+		TargetPath:         target,
+		PublicKeyAlgorithm: unsupportedKeyAlg,
+		Organizations: []OrganizationParameters{
+			{
+				Name:   ordererOrgName,
+				Domain: ordererOrgName + ".com",
+				OrdererEndpoints: []*types.OrdererEndpoint{
+					{ID: 1, Host: "localhost", Port: 7050, API: []string{types.Broadcast}},
+				},
+				ConsenterNodes: []Node{{CommonName: "consenter", Hostname: "localhost", SANS: sans}},
+			},
+		},
+	})
+	require.ErrorContains(t, err,
+		`unsupported key algorithm "rsa", supported: ecdsa, ed25519, mldsa44, mldsa65, mldsa87`)
+
+	entries, err := os.ReadDir(target)
+	require.NoError(t, err)
+	require.Empty(t, entries, "nothing is generated for an unsupported algorithm")
+}
+
+func TestCreateOrExtendConfigBlockWithCrypto_ExtendWithAnotherAlgorithm(t *testing.T) {
+	t.Parallel()
+	target := t.TempDir()
+	p := ConfigBlockParameters{
+		TargetPath:    target,
+		ArmaMetaBytes: []byte("arma"),
+		Organizations: []OrganizationParameters{
+			{
+				Name:   ordererOrgName,
+				Domain: ordererOrgName + ".com",
+				OrdererEndpoints: []*types.OrdererEndpoint{
+					{ID: 1, Host: "localhost", Port: 7050, API: []string{types.Broadcast}},
+				},
+				ConsenterNodes: []Node{{CommonName: "consenter", Hostname: "localhost", SANS: sans}},
+			},
+		},
+	}
+	_, err := CreateOrExtendConfigBlockWithCrypto(p)
+	require.NoError(t, err)
+
+	p.PublicKeyAlgorithm = MLDSA44
+	p.Organizations[0].OrdererNodes = []Node{{CommonName: "router", Hostname: "localhost", SANS: sans}}
+	_, err = CreateOrExtendConfigBlockWithCrypto(p)
+	require.ErrorContains(t, err, `has key algorithm "ecdsa", but the config sets "mldsa44"`)
+
+	_, keys := readAllPEM(t, target)
+	for keyPath, key := range keys {
+		require.Equalf(t, x509.ECDSA, publicKeyAlgorithmOf(t, key), "private key %s", keyPath)
+	}
+}
+
+// readAllPEM parses every PEM certificate and private key under dir. The keys are keyed by their path.
+func readAllPEM(t *testing.T, dir string) (certs []*x509.Certificate, keys map[string]any) {
+	t.Helper()
+	keys = make(map[string]any)
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := root.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		block, _ := pem.Decode(data)
+		if block == nil {
+			return nil
+		}
+		switch block.Type {
+		case CertType:
+			cert, parseErr := x509.ParseCertificate(block.Bytes)
+			require.NoErrorf(t, parseErr, "certificate %s", p)
+			certs = append(certs, cert)
+		case PrivateKeyType:
+			key, parseErr := x509.ParsePKCS8PrivateKey(block.Bytes)
+			require.NoErrorf(t, parseErr, "private key %s", p)
+			keys[p] = key
+		default:
+			// Other PEM blocks are not key material.
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return certs, keys
+}
+
+// publicKeyAlgorithmOf returns the x509 public key algorithm of a parsed private key.
+func publicKeyAlgorithmOf(t *testing.T, key any) x509.PublicKeyAlgorithm {
+	t.Helper()
+	switch key.(type) {
+	case *ecdsa.PrivateKey:
+		return x509.ECDSA
+	case ed25519.PrivateKey:
+		return x509.Ed25519
+	case *mldsa.PrivateKey:
+		return x509.MLDSA
+	default:
+		require.Failf(t, "unexpected private key type", "%T", key)
+		return x509.UnknownPublicKeyAlgorithm
+	}
 }
