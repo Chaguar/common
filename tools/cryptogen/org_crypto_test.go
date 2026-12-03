@@ -122,14 +122,25 @@ func TestGenerateAdminUser(t *testing.T) {
 func TestGenerateUsersPublicKeyAlgorithm(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name     string
-		orgWide  string
-		perUser  string
-		expected string
+		name          string
+		orgWide       string
+		perUser       string
+		expected      string
+		expectedAdmin string
 	}{
-		{name: "the user's own algorithm wins", orgWide: ECDSA, perUser: ED25519, expected: ED25519},
-		{name: "falls back to the org-wide algorithm", orgWide: ED25519, perUser: "", expected: ED25519},
-		{name: "defaults to ecdsa", orgWide: "", perUser: "", expected: ECDSA},
+		{
+			name: "the user's own algorithm wins", orgWide: ECDSA, perUser: ED25519,
+			expected: ED25519, expectedAdmin: ECDSA,
+		},
+		{
+			name: "falls back to the org-wide algorithm", orgWide: ED25519, perUser: "",
+			expected: ED25519, expectedAdmin: ED25519,
+		},
+		{
+			name: "the admin follows the org-wide algorithm", orgWide: MLDSA44, perUser: ED25519,
+			expected: ED25519, expectedAdmin: MLDSA44,
+		},
+		{name: "defaults to ecdsa", orgWide: "", perUser: "", expected: ECDSA, expectedAdmin: ECDSA},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -144,6 +155,39 @@ func TestGenerateUsersPublicKeyAlgorithm(t *testing.T) {
 			users := c.generateUsers()
 			require.Len(t, users, 1)
 			require.Equal(t, tc.expected, users[0].PublicKeyAlgorithm)
+			require.Equal(t, tc.expectedAdmin, c.adminUser().PublicKeyAlgorithm)
+		})
+	}
+}
+
+func TestGenerateRejectsUnsupportedKeyAlgorithm(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		org  OrgSpec
+	}{
+		{name: "CA", org: OrgSpec{CA: NodeSpec{PublicKeyAlgorithm: unsupportedKeyAlg}}},
+		{name: "template", org: OrgSpec{Template: NodeTemplate{Count: 1, PublicKeyAlgorithm: unsupportedKeyAlg}}},
+		{name: "node spec", org: OrgSpec{Specs: []NodeSpec{{Hostname: "node", PublicKeyAlgorithm: unsupportedKeyAlg}}}},
+		{name: "users", org: OrgSpec{Users: UsersSpec{Count: 1, PublicKeyAlgorithm: unsupportedKeyAlg}}},
+		{
+			name: "user spec",
+			org:  OrgSpec{Users: UsersSpec{Specs: []UserSpec{{Name: "u", PublicKeyAlgorithm: unsupportedKeyAlg}}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testDir := t.TempDir()
+			org := tc.org
+			org.Name = "BadAlgOrg"
+			org.Domain = "bad-alg-org.com"
+
+			err := Generate(testDir, &Config{PeerOrgs: []OrgSpec{org}})
+			require.ErrorContains(t, err, `organization BadAlgOrg: unsupported key algorithm "rsa"`)
+
+			entries, err := os.ReadDir(testDir)
+			require.NoError(t, err)
+			require.Empty(t, entries, "nothing is generated for an unsupported algorithm")
 		})
 	}
 }

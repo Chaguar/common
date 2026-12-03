@@ -147,3 +147,15 @@ func TestED25519Signer(t *testing.T) {
 	ok := ed25519.Verify(pub, msg, sig)
 	require.True(t, ok, "Expected valid signature")
 }
+
+func TestKeyAlgorithms(t *testing.T) {
+	t.Parallel()
+	for _, alg := range keyAlgorithms {
+		t.Run(alg, func(t *testing.T) {
+			t.Parallel()
+			priv, err := generatePrivateKey(t.TempDir(), alg)
+			require.NoError(t, err)
+			require.Equal(t, alg, publicKeyAlgorithm(getPublicKey(priv)))
+		})
+	}
+}
