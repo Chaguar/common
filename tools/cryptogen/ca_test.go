@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"io/fs"
 	"net"
 	"os"
 	"path"
@@ -215,7 +216,7 @@ func TestGenerateSignCertificate(t *testing.T) {
 
 func TestLoadCA(t *testing.T) {
 	t.Parallel()
-	for _, keyAlg := range []string{ECDSA, ED25519} {
+	for _, keyAlg := range []string{ECDSA, ED25519, MLDSA44} {
 		t.Run(keyAlg, func(t *testing.T) {
 			t.Parallel()
 			caDir := t.TempDir()
@@ -225,25 +226,19 @@ func TestLoadCA(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, rootCA.SignCert.Equal(loadedCA.SignCert))
 
-			// The loaded CA takes its subject from its certificate, so the certificates it issues have the
-			// same subject as the certificates the CA issued when it was built.
-			require.Equal(t, caTestCAName, loadedCA.Name)
-			require.Equal(t, caTestCAName, loadedCA.Organization)
-			require.Equal(t, caTestCountry, loadedCA.Country)
-			require.Equal(t, caTestProvince, loadedCA.Province)
-			require.Equal(t, caTestLocality, loadedCA.Locality)
-			require.Equal(t, caTestOrganizationalUnit, loadedCA.OrganizationalUnit)
-			require.Equal(t, caTestStreetAddress, loadedCA.StreetAddress)
-			require.Equal(t, caTestPostalCode, loadedCA.PostalCode)
-
+			// The loaded CA issues certificates with the same subject as the CA it was built as.
 			priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			require.NoError(t, err)
-			cert, err := loadedCA.SignCertificate(t.TempDir(), caTestName, SignCertParams{
+			params := SignCertParams{
 				OrgUnits:  []string{OrdererOU},
 				KeyUsage:  x509.KeyUsageDigitalSignature,
 				PublicKey: &priv.PublicKey,
-			})
+			}
+			cert, err := loadedCA.SignCertificate(t.TempDir(), caTestName, params)
 			require.NoError(t, err)
+			directCert, err := rootCA.SignCertificate(t.TempDir(), caTestName, params)
+			require.NoError(t, err)
+			require.Equal(t, directCert.Subject.String(), cert.Subject.String())
 			require.NoError(t, cert.CheckSignatureFrom(rootCA.SignCert))
 			// DER sorts the values of a subject attribute, so the order of the OUs is not preserved.
 			require.ElementsMatch(t, []string{caTestOrganizationalUnit, OrdererOU}, cert.Subject.OrganizationalUnit)
@@ -269,12 +264,14 @@ func TestLoadCAErrors(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, writePEM(filepath.Join(rsaKeyDir, PrivateKeyFile), PrivateKeyType, rsaKeyDER))
 
+	_, err = LoadCA(filepath.Join(t.TempDir(), "missing"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
 	for _, tc := range []struct {
 		name   string
 		caDir  string
 		errMsg string
 	}{
-		{name: "missing directory", caDir: filepath.Join(t.TempDir(), "missing"), errMsg: "no such file or directory"},
 		{name: "missing certificate", caDir: keyOnlyDir, errMsg: "no 'CERTIFICATE' PEM blocks"},
 		{name: "missing key", caDir: certOnlyDir, errMsg: "no 'PRIVATE KEY' PEM blocks"},
 		{name: "unsupported key", caDir: rsaKeyDir, errMsg: "ECDSA, ed25519, or ML-DSA"},

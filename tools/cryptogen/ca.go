@@ -19,6 +19,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/cockroachdb/errors"
@@ -26,7 +27,8 @@ import (
 
 // CAParams describes a CA for crypto generation.
 // Create a new CA with BuildCA, or load an existing one with LoadCA, then issue certificates with
-// SignCertificate.
+// SignCertificate. Only BuildCA reads the subject fields and KeyAlgorithm, and LoadCA leaves them empty;
+// SignCertificate takes the subject from SignCert.
 type CAParams struct {
 	Organization       string
 	Name               string
@@ -126,24 +128,9 @@ func BuildCA(baseDir string, ca *CAParams) error {
 }
 
 // LoadCA loads an existing CA from caDir, which holds its PEM certificate and its PEM PKCS8 private key, as BuildCA
-// saves them. The CA takes its subject fields from its certificate, so the certificates it issues have the same
-// subject as the certificates it issued when it was built.
+// saves them. The certificates it issues have the same subject as the certificates the CA issued when it was built.
 func LoadCA(caDir string) (*CAParams, error) {
-	ca, err := loadCA(caDir, &OrgSpec{}, "")
-	if err != nil {
-		return nil, err
-	}
-	// loadCA takes the subject fields from a crypto config spec. There is none here, so take them from the certificate.
-	subject := ca.SignCert.Subject
-	ca.Organization = firstOrEmpty(subject.Organization)
-	ca.Name = subject.CommonName
-	ca.Country = firstOrEmpty(subject.Country)
-	ca.Province = firstOrEmpty(subject.Province)
-	ca.Locality = firstOrEmpty(subject.Locality)
-	ca.OrganizationalUnit = firstOrEmpty(subject.OrganizationalUnit)
-	ca.StreetAddress = firstOrEmpty(subject.StreetAddress)
-	ca.PostalCode = firstOrEmpty(subject.PostalCode)
-	return ca, nil
+	return loadCA(caDir, &OrgSpec{}, "")
 }
 
 func loadCA(caDir string, spec *OrgSpec, name string) (*CAParams, error) {
@@ -168,14 +155,6 @@ func loadCA(caDir string, spec *OrgSpec, name string) (*CAParams, error) {
 	}, nil
 }
 
-// firstOrEmpty returns the first value of a certificate subject field, or "" if the field has no value.
-func firstOrEmpty(values []string) string {
-	if len(values) == 0 {
-		return ""
-	}
-	return values[0]
-}
-
 // SignCertificate issues a certificate for p.PublicKey with the common name name, signed by the CA.
 // It saves the certificate to baseDir/<name>-cert.pem and returns it.
 func (ca *CAParams) SignCertificate(baseDir, name string, p SignCertParams) (*x509.Certificate, error) {
@@ -183,10 +162,12 @@ func (ca *CAParams) SignCertificate(baseDir, name string, p SignCertParams) (*x5
 	template.KeyUsage = p.KeyUsage
 	template.ExtKeyUsage = p.ExtKeyUsage
 
-	// set the organization for the subject
-	subject := subjectTemplateAdditional(ca)
+	// The subject is the CA's subject without its organization, with the given name and the extra org units.
+	subject := ca.SignCert.Subject
+	subject.Organization = nil
+	subject.Names = nil
 	subject.CommonName = name
-	subject.OrganizationalUnit = append(subject.OrganizationalUnit, p.OrgUnits...)
+	subject.OrganizationalUnit = append(slices.Clone(subject.OrganizationalUnit), p.OrgUnits...)
 
 	template.Subject = subject
 	for _, san := range p.AlternateNames {
