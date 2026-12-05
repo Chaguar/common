@@ -96,9 +96,9 @@ func newMLDSAMSPParameters(t *testing.T, rootDir, keyAlg string) nodeParameters 
 	t.Helper()
 	signCA := defaultCA(t, mspTestCAName, path.Join(rootDir, "ca"))
 	tlsCA := defaultCA(t, mspTestCAName, path.Join(rootDir, "tlsca"))
-	for _, ca := range []*caParams{signCA, tlsCA} {
+	for _, ca := range []*CAParams{signCA, tlsCA} {
 		ca.KeyAlgorithm = keyAlg
-		require.NoError(t, buildCA(path.Join(rootDir, ca.Name), ca))
+		require.NoError(t, BuildCA(path.Join(rootDir, ca.Name), ca))
 	}
 	return nodeParameters{
 		Name:      mspTestName,
