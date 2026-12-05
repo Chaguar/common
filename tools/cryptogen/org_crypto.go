@@ -245,11 +245,11 @@ func (c *orgCryptoTree) extendOrg() error {
 	}
 
 	s := c.OrgSpec
-	signCA, err := loadCA(c.CA, s, s.CA.CommonName)
+	signCA, err := loadCA(c.CA, s.CA.CommonName)
 	if err != nil {
 		return err
 	}
-	tlsCA, err := loadCA(c.TLSCa, s, TLSCaPrefix+s.CA.CommonName)
+	tlsCA, err := loadCA(c.TLSCa, TLSCaPrefix+s.CA.CommonName)
 	if err != nil {
 		return err
 	}

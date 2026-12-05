@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/asn1"
 	"io/fs"
 	"net"
 	"os"
@@ -225,23 +226,26 @@ func TestLoadCA(t *testing.T) {
 			loadedCA, err := LoadCA(caDir)
 			require.NoError(t, err)
 			require.True(t, rootCA.SignCert.Equal(loadedCA.SignCert))
+			require.Equal(t, caTestCAName, loadedCA.Name)
 
-			// The loaded CA issues certificates with the same subject as the CA it was built as.
 			priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			require.NoError(t, err)
-			params := SignCertParams{
+			cert, err := loadedCA.SignCertificate(t.TempDir(), caTestName, SignCertParams{
 				OrgUnits:  []string{OrdererOU},
 				KeyUsage:  x509.KeyUsageDigitalSignature,
 				PublicKey: &priv.PublicKey,
-			}
-			cert, err := loadedCA.SignCertificate(t.TempDir(), caTestName, params)
+			})
 			require.NoError(t, err)
-			directCert, err := rootCA.SignCertificate(t.TempDir(), caTestName, params)
-			require.NoError(t, err)
-			require.Equal(t, directCert.Subject.String(), cert.Subject.String())
 			require.NoError(t, cert.CheckSignatureFrom(rootCA.SignCert))
-			// DER sorts the values of a subject attribute, so the order of the OUs is not preserved.
-			require.ElementsMatch(t, []string{caTestOrganizationalUnit, OrdererOU}, cert.Subject.OrganizationalUnit)
+
+			// The subject the CA issued before SignCertificate took it from the CA certificate. Comparing the DER
+			// encodings avoids the reordering of the OUs.
+			want := subjectTemplateAdditional(rootCA)
+			want.CommonName = caTestName
+			want.OrganizationalUnit = append(want.OrganizationalUnit, OrdererOU)
+			wantDER, err := asn1.Marshal(want.ToRDNSequence())
+			require.NoError(t, err)
+			require.Equal(t, wantDER, cert.RawSubject)
 		})
 	}
 }
