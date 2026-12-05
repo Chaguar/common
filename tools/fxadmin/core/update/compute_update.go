@@ -6,15 +6,17 @@ SPDX-License-Identifier: Apache-2.0
 
 // Package update implements the `fxadmin compute-update` command, which
 // computes the ConfigUpdate delta between the original and modified
-// configuration JSON. It reproduces the logic of `configtxlator proto_encode
-// --type common.Config` on each input followed by `configtxlator
+// configuration. In JSON mode it reproduces the logic of `configtxlator
+// proto_encode --type common.Config` on each input followed by `configtxlator
 // compute_update`: each JSON config is encoded to a common.Config, and the
 // delta between the two is written as a marshaled common.ConfigUpdate.
 // The channel ID is not part of common.Config, so it is read
-// from the current config block supplied to Run.
+// from the current config block supplied to Run. In block mode the two
+// configs, and the channel ID, are read from two config blocks.
 package update
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/cockroachdb/errors"
@@ -73,6 +75,60 @@ func (*Handler) Run(currentPath, modifiedPath, currentBlockPath, outputPath stri
 		return err
 	}
 
+	if err := writeConfigUpdate(current, modified, channelID, outputPath); err != nil {
+		return err
+	}
+	logger.Infof("computed config update for channel %s from %s and %s to %s",
+		channelID, currentPath, modifiedPath, outputPath)
+	return nil
+}
+
+// RunFromBlocks implements the block mode of `fxadmin compute-update` (--pb). It
+// decodes the config of the current config block at currentBlockPath and of the
+// next block at nextBlockPath, the current block as edited by the modify
+// commands, computes the ConfigUpdate delta between them, stamps it with the
+// channel ID of the current block, and writes the marshaled ConfigUpdate to
+// outputPath.
+//
+// Unlike the JSON inputs of Run, both blocks carry a channel ID, so a next block
+// of another channel than the current block is rejected.
+func (*Handler) RunFromBlocks(currentBlockPath, nextBlockPath, outputPath string) error {
+	logger.Debugf("compute-update --pb: current=%s next=%s output=%s", currentBlockPath, nextBlockPath, outputPath)
+
+	if err := helpers.RequireDistinctOutput(outputPath, currentBlockPath, nextBlockPath); err != nil {
+		return err
+	}
+
+	current, err := decodeConfigBlock(currentBlockPath)
+	if err != nil {
+		return err
+	}
+	next, err := decodeConfigBlock(nextBlockPath)
+	if err != nil {
+		return err
+	}
+
+	channelID := current.ChannelHeader.GetChannelId()
+	if channelID == "" {
+		return errors.Newf("config block %q has an empty channel id", currentBlockPath)
+	}
+	if nextChannelID := next.ChannelHeader.GetChannelId(); nextChannelID != channelID {
+		return errors.Newf("config block %q is of channel %q, not of channel %q of config block %q",
+			nextBlockPath, nextChannelID, channelID, currentBlockPath)
+	}
+
+	if err := writeConfigUpdate(current.Config(), next.Config(), channelID, outputPath); err != nil {
+		return err
+	}
+	logger.Infof("computed config update for channel %s from %s and %s to %s",
+		channelID, currentBlockPath, nextBlockPath, outputPath)
+	return nil
+}
+
+// writeConfigUpdate computes the ConfigUpdate delta from the current to the
+// modified config, stamps it with channelID, and writes it, marshaled, to
+// outputPath. Identical configs are rejected, and nothing is written.
+func writeConfigUpdate(current, modified *cb.Config, channelID, outputPath string) error {
 	configUpdate, err := update.Compute(current, modified)
 	if err != nil {
 		return errors.Wrap(err, "failed to compute config update")
@@ -86,19 +142,21 @@ func (*Handler) Run(currentPath, modifiedPath, currentBlockPath, outputPath stri
 	if err := os.WriteFile(outputPath, out, 0o600); err != nil {
 		return errors.Wrapf(err, "failed to write output %q", outputPath)
 	}
-
-	logger.Infof("computed config update for channel %s from %s and %s to %s",
-		channelID, currentPath, modifiedPath, outputPath)
 	return nil
 }
 
-// RunFromBlocks implements the block mode of `fxadmin compute-update` (--pb): it
-// computes the ConfigUpdate delta between two config block files — the original
-// block and the "next" block edited by the modify commands. Not implemented yet.
-func (*Handler) RunFromBlocks(currentBlockPath, nextBlockPath, outputPath string) error {
-	logger.Debugf("compute-update --pb: current=%s next=%s output=%s (not implemented)",
-		currentBlockPath, nextBlockPath, outputPath)
-	return errors.New("compute-update block mode (--pb) is not implemented yet")
+// decodeConfigBlock reads the config block file at path and decodes it down to
+// its config.
+func decodeConfigBlock(path string) (*helpers.ConfigBlock, error) {
+	block, err := helpers.ReadConfigBlock(path)
+	if err != nil {
+		return nil, err
+	}
+	configBlock, err := helpers.DecodeConfigBlock(block)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode config block %q: %w", path, err)
+	}
+	return configBlock, nil
 }
 
 // channelIDFromBlock reads the config block at path and returns the channel ID
