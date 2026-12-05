@@ -27,8 +27,9 @@ import (
 
 // CAParams describes a CA for crypto generation.
 // Create a new CA with BuildCA, or load an existing one with LoadCA, then issue certificates with
-// SignCertificate. Only BuildCA reads the subject fields and KeyAlgorithm, and LoadCA leaves them empty;
-// SignCertificate takes the subject from SignCert.
+// SignCertificate. Only BuildCA reads Organization, KeyAlgorithm and the subject fields from Country to PostalCode,
+// and LoadCA leaves them empty. LoadCA sets Name to the CA certificate's common name. SignCertificate takes the
+// subject from SignCert.
 type CAParams struct {
 	Organization       string
 	Name               string
@@ -128,12 +129,18 @@ func BuildCA(baseDir string, ca *CAParams) error {
 }
 
 // LoadCA loads an existing CA from caDir, which holds its PEM certificate and its PEM PKCS8 private key, as BuildCA
-// saves them. The certificates it issues have the same subject as the certificates the CA issued when it was built.
+// saves them, and sets Name to the certificate's common name. The certificates it issues have the same subject as
+// the certificates the CA issued when it was built.
 func LoadCA(caDir string) (*CAParams, error) {
-	return loadCA(caDir, &OrgSpec{}, "")
+	ca, err := loadCA(caDir, "")
+	if err != nil {
+		return nil, err
+	}
+	ca.Name = ca.SignCert.Subject.CommonName
+	return ca, nil
 }
 
-func loadCA(caDir string, spec *OrgSpec, name string) (*CAParams, error) {
+func loadCA(caDir, name string) (*CAParams, error) {
 	privateKey, err := loadPrivateKey(caDir)
 	if err != nil {
 		return nil, err
@@ -143,15 +150,9 @@ func loadCA(caDir string, spec *OrgSpec, name string) (*CAParams, error) {
 		return nil, err
 	}
 	return &CAParams{
-		Name:               name,
-		Signer:             newSignerFromPrivateKey(privateKey),
-		SignCert:           cert,
-		Country:            spec.CA.Country,
-		Province:           spec.CA.Province,
-		Locality:           spec.CA.Locality,
-		OrganizationalUnit: spec.CA.OrganizationalUnit,
-		StreetAddress:      spec.CA.StreetAddress,
-		PostalCode:         spec.CA.PostalCode,
+		Name:     name,
+		Signer:   newSignerFromPrivateKey(privateKey),
+		SignCert: cert,
 	}, nil
 }
 
