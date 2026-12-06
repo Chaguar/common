@@ -7,8 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 package cryptogen
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/asn1"
 	"fmt"
 	"os"
 	"path"
@@ -254,12 +256,22 @@ func (c *orgCryptoTree) extendOrg() error {
 		return err
 	}
 	// The organization keeps its CAs, so extending it with another CA algorithm would issue the new
-	// keys under CAs of the old one.
+	// keys under CAs of the old one, and edited CA subject fields would not reach the issued certificates,
+	// which take their subject from the CA certificates.
 	for _, ca := range []*CAParams{signCA, tlsCA} {
 		alg := publicKeyAlgorithm(ca.SignCert.PublicKey)
 		if alg != s.CA.PublicKeyAlgorithm {
 			return errors.Newf("organization %s: CA %s has key algorithm %q, but the config sets %q",
 				s.Name, ca.Name, alg, s.CA.PublicKeyAlgorithm)
+		}
+		subject := caSubject(caParamsFromSpec(s.Domain, ca.Name, &s.CA))
+		subjectDER, encodeErr := asn1.Marshal(subject.ToRDNSequence())
+		if encodeErr != nil {
+			return errors.Wrapf(encodeErr, "failed to encode the subject of CA %s", ca.Name)
+		}
+		if !bytes.Equal(subjectDER, ca.SignCert.RawSubject) {
+			return errors.Newf("organization %s: CA %s has subject %q, but the config sets %q",
+				s.Name, ca.Name, ca.SignCert.Subject.String(), subject.String())
 		}
 	}
 

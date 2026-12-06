@@ -226,7 +226,6 @@ func TestLoadCA(t *testing.T) {
 			loadedCA, err := LoadCA(caDir)
 			require.NoError(t, err)
 			require.True(t, rootCA.SignCert.Equal(loadedCA.SignCert))
-			require.Equal(t, caTestCAName, loadedCA.Name)
 
 			priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			require.NoError(t, err)

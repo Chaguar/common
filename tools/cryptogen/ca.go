@@ -28,8 +28,7 @@ import (
 // CAParams describes a CA for crypto generation.
 // Create a new CA with BuildCA, or load an existing one with LoadCA, then issue certificates with
 // SignCertificate. Only BuildCA reads Organization, KeyAlgorithm and the subject fields from Country to PostalCode,
-// and LoadCA leaves them empty. LoadCA sets Name to the CA certificate's common name. SignCertificate takes the
-// subject from SignCert.
+// and LoadCA leaves them empty. SignCertificate takes the subject from SignCert.
 type CAParams struct {
 	Organization       string
 	Name               string
@@ -67,9 +66,16 @@ type certParams struct {
 
 // caFromSpec creates a CA from a node spec, generates, and saves the signing key pair in baseDir/name.
 func caFromSpec(baseDir, orgName, namePrefix string, s *NodeSpec) (*CAParams, error) {
-	newCA := &CAParams{
+	newCA := caParamsFromSpec(orgName, namePrefix+s.CommonName, s)
+	err := BuildCA(baseDir, newCA)
+	return newCA, err
+}
+
+// caParamsFromSpec returns the parameters of the CA named name that the node spec s describes.
+func caParamsFromSpec(orgName, name string, s *NodeSpec) *CAParams {
+	return &CAParams{
 		Organization:       orgName,
-		Name:               namePrefix + s.CommonName,
+		Name:               name,
 		Country:            s.Country,
 		Province:           s.Province,
 		Locality:           s.Locality,
@@ -78,8 +84,6 @@ func caFromSpec(baseDir, orgName, namePrefix string, s *NodeSpec) (*CAParams, er
 		PostalCode:         s.PostalCode,
 		KeyAlgorithm:       s.PublicKeyAlgorithm,
 	}
-	err := BuildCA(baseDir, newCA)
-	return newCA, err
 }
 
 // BuildCA generates a new self-signed CA from the subject fields of ca.
@@ -108,12 +112,7 @@ func BuildCA(baseDir string, ca *CAParams) error {
 		x509.ExtKeyUsageServerAuth,
 	}
 
-	// set the organization for the subject
-	subject := subjectTemplateAdditional(ca)
-	subject.Organization = []string{ca.Organization}
-	subject.CommonName = ca.Name
-
-	template.Subject = subject
+	template.Subject = caSubject(ca)
 	template.SubjectKeyId, err = computeSKI(priv)
 	if err != nil {
 		return err
@@ -129,15 +128,9 @@ func BuildCA(baseDir string, ca *CAParams) error {
 }
 
 // LoadCA loads an existing CA from caDir, which holds its PEM certificate and its PEM PKCS8 private key, as BuildCA
-// saves them, and sets Name to the certificate's common name. The certificates it issues have the same subject as
-// the certificates the CA issued when it was built.
+// saves them. The certificates it issues have the same subject as the certificates the CA issued when it was built.
 func LoadCA(caDir string) (*CAParams, error) {
-	ca, err := loadCA(caDir, "")
-	if err != nil {
-		return nil, err
-	}
-	ca.Name = ca.SignCert.Subject.CommonName
-	return ca, nil
+	return loadCA(caDir, "")
 }
 
 func loadCA(caDir, name string) (*CAParams, error) {
@@ -168,7 +161,7 @@ func (ca *CAParams) SignCertificate(baseDir, name string, p SignCertParams) (*x5
 	subject.Organization = nil
 	subject.Names = nil
 	subject.CommonName = name
-	subject.OrganizationalUnit = append(slices.Clone(subject.OrganizationalUnit), p.OrgUnits...)
+	subject.OrganizationalUnit = slices.Concat(subject.OrganizationalUnit, p.OrgUnits)
 
 	template.Subject = subject
 	for _, san := range p.AlternateNames {
@@ -221,6 +214,14 @@ func subjectTemplate() pkix.Name {
 		Locality: []string{"San Francisco"},
 		Province: []string{"California"},
 	}
+}
+
+// caSubject returns the subject of the certificate of the CA that ca describes.
+func caSubject(ca *CAParams) pkix.Name {
+	subject := subjectTemplateAdditional(ca)
+	subject.Organization = []string{ca.Organization}
+	subject.CommonName = ca.Name
+	return subject
 }
 
 // subjectTemplateAdditional additional for X509 subject.
