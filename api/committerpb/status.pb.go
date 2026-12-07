@@ -44,27 +44,28 @@ const (
 	Status_MALFORMED_BAD_ENVELOPE   Status = 101 // Cannot unmarshal envelope.
 	Status_MALFORMED_MISSING_TX_ID  Status = 102 // Envelope is missing transaction ID.
 	// Stored in the state database. Prevents submitting a transaction with the same ID.
-	Status_MALFORMED_UNSUPPORTED_ENVELOPE_PAYLOAD    Status = 103 // Unsupported envelope payload type.
-	Status_MALFORMED_BAD_ENVELOPE_PAYLOAD            Status = 104 // Cannot unmarshal envelope's payload.
-	Status_MALFORMED_TX_ID_CONFLICT                  Status = 105 // Envelope's TX ID does not match the payload's TX ID.
-	Status_MALFORMED_EMPTY_NAMESPACES                Status = 106 // No namespaces provided.
-	Status_MALFORMED_DUPLICATE_NAMESPACE             Status = 107 // Duplicate namespace detected.
-	Status_MALFORMED_NAMESPACE_ID_INVALID            Status = 108 // Invalid namespace identifier.
-	Status_MALFORMED_BLIND_WRITES_NOT_ALLOWED        Status = 109 // Blind writes are not allowed in a namespace transaction.
-	Status_MALFORMED_NO_WRITES                       Status = 110 // No write operations in the transaction.
-	Status_MALFORMED_EMPTY_KEY                       Status = 111 // Unset key detected.
-	Status_MALFORMED_DUPLICATE_KEY_IN_READ_WRITE_SET Status = 112 // Duplicate key in the read-write set.
-	Status_MALFORMED_MISSING_SIGNATURE               Status = 113 // Number of signatures does not match the number of namespaces.
-	Status_MALFORMED_NAMESPACE_POLICY_INVALID        Status = 114 // Invalid namespace policy.
-	Status_MALFORMED_CONFIG_TX_INVALID               Status = 115 // Invalid configuration transaction.
-	Status_MALFORMED_SNAPSHOT_NOT_MARKER_ONLY        Status = 116 // _snapshot TX is neither a marker-only snapshot request (entirely empty read-write set) nor an abort snapshot TX (exactly one read-write, no reads, no blind writes).
-	Status_MALFORMED_CHECKPOINT_INVALID_KEY          Status = 117 // _checkpoint TX read-write key does not decode as a valid TxHeight.
-	Status_MALFORMED_SYSTEM_TX_NOT_STANDALONE        Status = 118 // System TX must be standalone and cannot be mixed with other namespaces.
-	Status_REJECTED_SNAPSHOT_IN_PROGRESS             Status = 119 // Another snapshot is still being hashed / awaiting its checkpoint (a prior _snapshot row is not yet CHECKPOINTED).
-	Status_REJECTED_SNAPSHOT_NO_CHECKPOINT           Status = 120 // A prior snapshot exists that was never checkpointed, so a new snapshot cannot be accepted.
-	Status_REJECTED_DUPLICATE_SNAPSHOT_IN_BLOCK      Status = 121 // More than one snapshot TX appeared in the same block; only the first is processed and the rest are rejected regardless of the first's outcome.
-	Status_REJECTED_CHECKPOINT_NO_SUCH_SNAPSHOT      Status = 122 // A digest checkpoint or abort names a missing or different snapshot, or one already CHECKPOINTED/ABORTED.
-	Status_MALFORMED_CHECKPOINT_INVALID_VALUE        Status = 123 // _checkpoint TX read-write value is neither a 32-byte SHA-256 snapshot digest nor the exact UTF-8 marker "abort".
+	Status_MALFORMED_UNSUPPORTED_ENVELOPE_PAYLOAD            Status = 103 // Unsupported envelope payload type.
+	Status_MALFORMED_BAD_ENVELOPE_PAYLOAD                    Status = 104 // Cannot unmarshal envelope's payload.
+	Status_MALFORMED_TX_ID_CONFLICT                          Status = 105 // Envelope's TX ID does not match the payload's TX ID.
+	Status_MALFORMED_EMPTY_NAMESPACES                        Status = 106 // No namespaces provided.
+	Status_MALFORMED_DUPLICATE_NAMESPACE                     Status = 107 // Duplicate namespace detected.
+	Status_MALFORMED_NAMESPACE_ID_INVALID                    Status = 108 // Invalid namespace identifier.
+	Status_MALFORMED_BLIND_WRITES_NOT_ALLOWED                Status = 109 // Blind writes are not allowed in a namespace transaction.
+	Status_MALFORMED_NO_WRITES                               Status = 110 // No write operations in the transaction.
+	Status_MALFORMED_EMPTY_KEY                               Status = 111 // Unset key detected.
+	Status_MALFORMED_DUPLICATE_KEY_IN_READ_WRITE_SET         Status = 112 // Duplicate key in the read-write set.
+	Status_MALFORMED_MISSING_SIGNATURE                       Status = 113 // Number of signatures does not match the number of namespaces.
+	Status_MALFORMED_NAMESPACE_POLICY_INVALID                Status = 114 // Invalid namespace policy.
+	Status_MALFORMED_CONFIG_TX_INVALID                       Status = 115 // Invalid configuration transaction.
+	Status_MALFORMED_SNAPSHOT_NOT_MARKER_ONLY                Status = 116 // _snapshot TX is neither a marker-only snapshot request (entirely empty read-write set) nor an abort snapshot TX (exactly one read-write, no reads, no blind writes).
+	Status_MALFORMED_CHECKPOINT_INVALID_KEY                  Status = 117 // _checkpoint TX read-write key does not decode as a valid TxHeight.
+	Status_MALFORMED_SYSTEM_TX_NOT_STANDALONE                Status = 118 // System TX must be standalone and cannot be mixed with other namespaces.
+	Status_REJECTED_SNAPSHOT_IN_PROGRESS                     Status = 119 // Another snapshot is still being hashed / awaiting its checkpoint (a prior _snapshot row is not yet CHECKPOINTED).
+	Status_REJECTED_SNAPSHOT_NO_CHECKPOINT                   Status = 120 // A prior snapshot exists that was never checkpointed, so a new snapshot cannot be accepted.
+	Status_REJECTED_DUPLICATE_SNAPSHOT_IN_BLOCK              Status = 121 // More than one snapshot TX appeared in the same block; only the first is processed and the rest are rejected regardless of the first's outcome.
+	Status_REJECTED_CHECKPOINT_NO_SUCH_SNAPSHOT              Status = 122 // A digest checkpoint or abort names a missing or different snapshot, or one already CHECKPOINTED/ABORTED.
+	Status_MALFORMED_CHECKPOINT_INVALID_VALUE                Status = 123 // _checkpoint TX read-write value is neither a 32-byte SHA-256 snapshot digest nor the exact UTF-8 marker "abort".
+	Status_MALFORMED_NAMESPACE_POLICY_UPDATE_WITH_DATA_WRITE Status = 124 // The TX updates a namespace policy and writes application data in the same namespace.
 )
 
 // Enum value maps for Status.
@@ -98,36 +99,38 @@ var (
 		121: "REJECTED_DUPLICATE_SNAPSHOT_IN_BLOCK",
 		122: "REJECTED_CHECKPOINT_NO_SUCH_SNAPSHOT",
 		123: "MALFORMED_CHECKPOINT_INVALID_VALUE",
+		124: "MALFORMED_NAMESPACE_POLICY_UPDATE_WITH_DATA_WRITE",
 	}
 	Status_value = map[string]int32{
-		"STATUS_UNSPECIFIED":                        0,
-		"COMMITTED":                                 1,
-		"ABORTED_SIGNATURE_INVALID":                 2,
-		"ABORTED_MVCC_CONFLICT":                     3,
-		"REJECTED_DUPLICATE_TX_ID":                  100,
-		"MALFORMED_BAD_ENVELOPE":                    101,
-		"MALFORMED_MISSING_TX_ID":                   102,
-		"MALFORMED_UNSUPPORTED_ENVELOPE_PAYLOAD":    103,
-		"MALFORMED_BAD_ENVELOPE_PAYLOAD":            104,
-		"MALFORMED_TX_ID_CONFLICT":                  105,
-		"MALFORMED_EMPTY_NAMESPACES":                106,
-		"MALFORMED_DUPLICATE_NAMESPACE":             107,
-		"MALFORMED_NAMESPACE_ID_INVALID":            108,
-		"MALFORMED_BLIND_WRITES_NOT_ALLOWED":        109,
-		"MALFORMED_NO_WRITES":                       110,
-		"MALFORMED_EMPTY_KEY":                       111,
-		"MALFORMED_DUPLICATE_KEY_IN_READ_WRITE_SET": 112,
-		"MALFORMED_MISSING_SIGNATURE":               113,
-		"MALFORMED_NAMESPACE_POLICY_INVALID":        114,
-		"MALFORMED_CONFIG_TX_INVALID":               115,
-		"MALFORMED_SNAPSHOT_NOT_MARKER_ONLY":        116,
-		"MALFORMED_CHECKPOINT_INVALID_KEY":          117,
-		"MALFORMED_SYSTEM_TX_NOT_STANDALONE":        118,
-		"REJECTED_SNAPSHOT_IN_PROGRESS":             119,
-		"REJECTED_SNAPSHOT_NO_CHECKPOINT":           120,
-		"REJECTED_DUPLICATE_SNAPSHOT_IN_BLOCK":      121,
-		"REJECTED_CHECKPOINT_NO_SUCH_SNAPSHOT":      122,
-		"MALFORMED_CHECKPOINT_INVALID_VALUE":        123,
+		"STATUS_UNSPECIFIED":                                0,
+		"COMMITTED":                                         1,
+		"ABORTED_SIGNATURE_INVALID":                         2,
+		"ABORTED_MVCC_CONFLICT":                             3,
+		"REJECTED_DUPLICATE_TX_ID":                          100,
+		"MALFORMED_BAD_ENVELOPE":                            101,
+		"MALFORMED_MISSING_TX_ID":                           102,
+		"MALFORMED_UNSUPPORTED_ENVELOPE_PAYLOAD":            103,
+		"MALFORMED_BAD_ENVELOPE_PAYLOAD":                    104,
+		"MALFORMED_TX_ID_CONFLICT":                          105,
+		"MALFORMED_EMPTY_NAMESPACES":                        106,
+		"MALFORMED_DUPLICATE_NAMESPACE":                     107,
+		"MALFORMED_NAMESPACE_ID_INVALID":                    108,
+		"MALFORMED_BLIND_WRITES_NOT_ALLOWED":                109,
+		"MALFORMED_NO_WRITES":                               110,
+		"MALFORMED_EMPTY_KEY":                               111,
+		"MALFORMED_DUPLICATE_KEY_IN_READ_WRITE_SET":         112,
+		"MALFORMED_MISSING_SIGNATURE":                       113,
+		"MALFORMED_NAMESPACE_POLICY_INVALID":                114,
+		"MALFORMED_CONFIG_TX_INVALID":                       115,
+		"MALFORMED_SNAPSHOT_NOT_MARKER_ONLY":                116,
+		"MALFORMED_CHECKPOINT_INVALID_KEY":                  117,
+		"MALFORMED_SYSTEM_TX_NOT_STANDALONE":                118,
+		"REJECTED_SNAPSHOT_IN_PROGRESS":                     119,
+		"REJECTED_SNAPSHOT_NO_CHECKPOINT":                   120,
+		"REJECTED_DUPLICATE_SNAPSHOT_IN_BLOCK":              121,
+		"REJECTED_CHECKPOINT_NO_SUCH_SNAPSHOT":              122,
+		"MALFORMED_CHECKPOINT_INVALID_VALUE":                123,
+		"MALFORMED_NAMESPACE_POLICY_UPDATE_WITH_DATA_WRITE": 124,
 	}
 )
 
@@ -218,7 +221,7 @@ const file_api_committerpb_status_proto_rawDesc = "" +
 	"\x1capi/committerpb/status.proto\x12\vcommitterpb\x1a\x19api/committerpb/ref.proto\"]\n" +
 	"\bTxStatus\x12$\n" +
 	"\x03ref\x18\x01 \x01(\v2\x12.committerpb.TxRefR\x03ref\x12+\n" +
-	"\x06status\x18\x02 \x01(\x0e2\x13.committerpb.StatusR\x06status*\xc2\a\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x13.committerpb.StatusR\x06status*\xf9\a\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tCOMMITTED\x10\x01\x12\x1d\n" +
@@ -247,7 +250,8 @@ const file_api_committerpb_status_proto_rawDesc = "" +
 	"\x1fREJECTED_SNAPSHOT_NO_CHECKPOINT\x10x\x12(\n" +
 	"$REJECTED_DUPLICATE_SNAPSHOT_IN_BLOCK\x10y\x12(\n" +
 	"$REJECTED_CHECKPOINT_NO_SUCH_SNAPSHOT\x10z\x12&\n" +
-	"\"MALFORMED_CHECKPOINT_INVALID_VALUE\x10{B+Z)github.com/Chaguar/common/api/committerpbb\x06proto3"
+	"\"MALFORMED_CHECKPOINT_INVALID_VALUE\x10{\x125\n" +
+	"1MALFORMED_NAMESPACE_POLICY_UPDATE_WITH_DATA_WRITE\x10|B+Z)github.com/Chaguar/common/api/committerpbb\x06proto3"
 
 var (
 	file_api_committerpb_status_proto_rawDescOnce sync.Once
