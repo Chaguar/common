@@ -192,6 +192,29 @@ func TestGenerateRejectsUnsupportedKeyAlgorithm(t *testing.T) {
 	}
 }
 
+// TestExtendRejectsEditedCASubject verifies that extending an organization fails if the config edits the subject
+// of its CAs, as the organization keeps its CAs and the certificates they issue take the subject from them.
+func TestExtendRejectsEditedCASubject(t *testing.T) {
+	t.Parallel()
+	testDir := t.TempDir()
+	config := func(country string) *Config {
+		return &Config{
+			PeerOrgs: []OrgSpec{{
+				Name:   "PeerOrg",
+				Domain: "edited-ca.com",
+				CA: NodeSpec{
+					Hostname: "ca", CommonName: "PeerOrgCA", Country: country, PublicKeyAlgorithm: ECDSA,
+				},
+				Specs: []NodeSpec{{Hostname: "peer0"}},
+			}},
+		}
+	}
+
+	require.NoError(t, Generate(testDir, config("US")))
+	require.NoError(t, Extend(testDir, config("US")))
+	require.ErrorContains(t, Extend(testDir, config("IL")), "organization PeerOrg: CA PeerOrgCA has subject")
+}
+
 // TestExtendRevokesAdmin verifies that an admin demoted in the config loses its authority,
 // i.e., that extending an existing tree rebuilds the admincerts instead of keeping stale ones.
 func TestExtendRevokesAdmin(t *testing.T) {
