@@ -981,15 +981,92 @@ func TestCreateOrExtendConfigBlockWithCrypto_ExtendWithAnotherAlgorithm(t *testi
 	_, err := CreateOrExtendConfigBlockWithCrypto(p)
 	require.NoError(t, err)
 
+	before := snapshotFixturePEM(t, target)
 	p.PublicKeyAlgorithm = MLDSA44
 	p.Organizations[0].OrdererNodes = []Node{{CommonName: "router", Hostname: "localhost", SANS: sans}}
 	_, err = CreateOrExtendConfigBlockWithCrypto(p)
 	require.ErrorContains(t, err, `has key algorithm "ecdsa", but the config sets "mldsa44"`)
 
+	require.Equal(t, before, snapshotFixturePEM(t, target))
 	_, keys := readAllPEM(t, target)
 	for keyPath, key := range keys {
 		require.Equalf(t, x509.ECDSA, publicKeyAlgorithmOf(t, key), "private key %s", keyPath)
 	}
+}
+
+func TestFixtureExtendReusesCrypto(t *testing.T) {
+	t.Parallel()
+	conf := mlDSAPeerFixture(t)
+	_, err := CreateOrExtendProfileWithCrypto(conf)
+	require.NoError(t, err)
+	dir := filepath.Join(conf.TargetPath, PeerOrganizationsDir, "peer.example")
+	before := snapshotFixturePEM(t, dir)
+	require.NotEmpty(t, before)
+
+	conf.Organizations[0].UserNames = []string{"signer"}
+	_, err = CreateOrExtendProfileWithCrypto(conf)
+	require.NoError(t, err)
+	after := snapshotFixturePEM(t, dir)
+	for name, data := range before {
+		require.Equal(t, data, after[name], "%s changed", name)
+	}
+	cert := "signer@peer.example" + CertSuffix
+	require.FileExists(t, filepath.Join(dir, MSPDir, KnownCertsDir, cert))
+	require.FileExists(t, filepath.Join(dir, UsersDir, "signer@peer.example", TLSDir, "client.crt"))
+}
+
+func TestFixtureRejectsInvalidUserNames(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"", "../signer", "Admin", "client"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			conf := mlDSAPeerFixture(t)
+			conf.Organizations[0].UserNames = []string{name}
+			_, err := CreateOrExtendProfileWithCrypto(conf)
+			require.ErrorContains(t, err, "invalid fixture user name")
+			entries, err := os.ReadDir(conf.TargetPath)
+			require.NoError(t, err)
+			require.Empty(t, entries)
+		})
+	}
+}
+
+func mlDSAPeerFixture(t *testing.T) *ConfigBlockParameters {
+	t.Helper()
+	return &ConfigBlockParameters{
+		TargetPath: t.TempDir(), PublicKeyAlgorithm: MLDSA44,
+		Organizations: []OrganizationParameters{{
+			Name: "peer", Domain: "peer.example",
+			PeerNodes: []Node{{CommonName: "node", Hostname: "localhost"}},
+		}, {
+			Name: ordererOrgName, Domain: ordererOrgName + ".com",
+			OrdererEndpoints: []*types.OrdererEndpoint{{ID: 1, Host: "localhost", Port: 7050}},
+			ConsenterNodes:   []Node{{CommonName: "consenter", Hostname: "localhost"}},
+		}},
+	}
+}
+
+func snapshotFixturePEM(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, root.Close()) }()
+	result := map[string][]byte{}
+	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := root.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if block, _ := pem.Decode(data); block != nil {
+			result[name] = data
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return result
 }
 
 // readAllPEM parses every PEM certificate and private key under dir. The keys are keyed by their path.

@@ -9,6 +9,7 @@ package testcrypto
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/cockroachdb/errors"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
@@ -24,6 +25,10 @@ type ConfigBlock struct {
 	OrdererEndpoints      []*types.OrdererEndpoint
 	PeerOrganizationCount uint32
 	EnableNodeOUs         bool
+	// PublicKeyAlgorithm selects the key algorithm for all generated organizations. Empty means ECDSA.
+	PublicKeyAlgorithm string
+	// OrgUsers adds named clients alongside the default client, keyed by fixture organization name.
+	OrgUsers map[string][]string
 }
 
 // CreateOrExtendConfigBlockWithCrypto creates a config block with crypto material.
@@ -94,6 +99,10 @@ func CreateOrExtendConfigBlockWithCrypto(targetPath string, conf *ConfigBlock) (
 		})
 	}
 
+	if err := assignFixtureUsers(orgs, conf.OrgUsers); err != nil {
+		return nil, err
+	}
+
 	err := os.MkdirAll(targetPath, 0o750)
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating crypto artifacts folder")
@@ -104,12 +113,24 @@ func CreateOrExtendConfigBlockWithCrypto(targetPath string, conf *ConfigBlock) (
 	// The generated organizations will use the default parameters taken from the first orderer org defined
 	// in the profile.
 	return cryptogen.CreateOrExtendConfigBlockWithCrypto(cryptogen.ConfigBlockParameters{
-		TargetPath:    targetPath,
-		BaseProfile:   configtxgen.SampleChaguar,
-		ChannelID:     conf.ChannelID,
-		Organizations: orgs,
-		EnableNodeOUs: conf.EnableNodeOUs,
+		TargetPath:         targetPath,
+		BaseProfile:        configtxgen.SampleChaguar,
+		ChannelID:          conf.ChannelID,
+		Organizations:      orgs,
+		EnableNodeOUs:      conf.EnableNodeOUs,
+		PublicKeyAlgorithm: conf.PublicKeyAlgorithm,
 	})
+}
+
+func assignFixtureUsers(orgs []cryptogen.OrganizationParameters, users map[string][]string) error {
+	for name, names := range users {
+		i := slices.IndexFunc(orgs, func(org cryptogen.OrganizationParameters) bool { return org.Name == name })
+		if i < 0 {
+			return errors.Newf("OrgUsers contains an unknown fixture organization %q", name)
+		}
+		orgs[i].UserNames = names
+	}
+	return nil
 }
 
 func newPeer(name string) cryptogen.Node {

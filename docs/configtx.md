@@ -334,6 +334,15 @@ values in `ConfigBlockParameters.PublicKeyAlgorithm`, and uses it for every key 
 generates: the CAs, the nodes, the users, and the admin. An organization that already
 exists keeps its CAs, so extending it with another algorithm is an error.
 
+Tests can set `testcrypto.ConfigBlock.PublicKeyAlgorithm` to choose one algorithm
+for all generated peer and orderer organizations, including their signing and
+TLS credentials. Omit it to use ECDSA. Set `testcrypto.ConfigBlock.OrgUsers` to add
+named clients by fixture organization name (for example, `peer-org-0`). The
+lower-level builder takes the same names in `OrganizationParameters.UserNames`.
+The default `client` remains. Call the builder again with the same fixture
+settings and additional names to keep existing credentials and rebuild the
+block with the new users’ known certificates.
+
 ---
 
 ### 5.3 Application
