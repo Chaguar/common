@@ -19,6 +19,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+
+	"github.com/Chaguar/common/utils/connection"
 )
 
 type GRPCServer struct {
@@ -283,10 +285,8 @@ func (gServer *GRPCServer) SetClientRootCAs(clientRoots [][]byte) error {
 	defer gServer.lock.Unlock()
 
 	certPool := x509.NewCertPool()
-	for _, clientRoot := range clientRoots {
-		if !certPool.AppendCertsFromPEM(clientRoot) {
-			return errors.New("failed to set client root certificate(s)")
-		}
+	if !connection.ExtendCertPool(certPool, clientRoots...) {
+		return errors.New("failed to set client root certificate(s)")
 	}
 	gServer.tls.SetClientCAs(certPool)
 	return nil

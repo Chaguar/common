@@ -14,7 +14,6 @@ import (
 	"context"
 	"encoding/pem"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/cockroachdb/errors"
@@ -34,6 +33,7 @@ import (
 	"github.com/Chaguar/common/tools/fxadmin/core/signer"
 	"github.com/Chaguar/common/tools/fxadmin/core/user"
 	"github.com/Chaguar/common/tools/pkg/comm"
+	"github.com/Chaguar/common/utils/connection"
 )
 
 const rpcTimeout = 30 * time.Second
@@ -380,17 +380,20 @@ func newClientConfig(config *user.Config, info *ordererconn.Info) (comm.ClientCo
 		return cc, nil
 	}
 
-	cert, err := readFile(config.TLS.ClientCert)
-	if err != nil {
-		return cc, err
-	}
-	key, err := readFile(config.TLS.ClientKey)
+	// A client certificate means mutual TLS; MutualTLSMode makes NewClientTLSCredentials load the cert and key.
+	creds, err := connection.NewClientTLSCredentials(
+		connection.TLSConfig{
+			Mode:     connection.MutualTLSMode,
+			CertPath: config.TLS.ClientCert,
+			KeyPath:  config.TLS.ClientKey,
+		},
+	)
 	if err != nil {
 		return cc, err
 	}
 	cc.SecOpts.RequireClientCert = true
-	cc.SecOpts.Certificate = cert
-	cc.SecOpts.Key = key
+	cc.SecOpts.Certificate = creds.Cert
+	cc.SecOpts.Key = creds.Key
 	return cc, nil
 }
 
@@ -405,13 +408,4 @@ func tlsCertHash(cc comm.ClientConfig) ([]byte, error) {
 		return nil, errors.New("failed to decode client TLS certificate PEM")
 	}
 	return util.ComputeSHA256(block.Bytes), nil
-}
-
-// readFile reads a file, wrapping the error with its path.
-func readFile(path string) ([]byte, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return nil, errors.Wrapf(err, "failed to read file %q", path)
-	}
-	return content, nil
 }
