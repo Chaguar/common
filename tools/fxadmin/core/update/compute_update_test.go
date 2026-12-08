@@ -19,6 +19,7 @@ import (
 	"github.com/Chaguar/common/protolator"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/tools/fxadmin/core/update"
+	"github.com/Chaguar/common/utils/test"
 )
 
 // testChannelID is the channel the config block written by writeConfigBlock
@@ -188,11 +189,134 @@ func TestRunRejectsOutputCollidingWithInput(t *testing.T) {
 	require.Equal(t, modifiedContent, preserved, "collision check must run before any write")
 }
 
-// writeConfigJSON writes a minimal common.Config JSON whose single
-// HashingAlgorithm value carries algo, and returns its path.
+// TestRunFromBlocksComputesConfigUpdate asserts that block mode computes, from
+// a current config block and its edited next block, the same ConfigUpdate that
+// JSON mode computes from their configs, stamped with the blocks' channel ID.
+func TestRunFromBlocksComputesConfigUpdate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	currentBlock := writeFile(t, dir, "current.pb", marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"))
+	nextBlock := writeFile(t, dir, "next.pb", marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA384"))
+	blockModeUpdate := filepath.Join(dir, "block_mode_update.pb")
+	require.NoError(t, update.New().RunFromBlocks(currentBlock, nextBlock, blockModeUpdate))
+
+	currentJSON := writeConfigJSON(t, dir, "current.json", "SHA256")
+	nextJSON := writeConfigJSON(t, dir, "next.json", "SHA384")
+	jsonModeUpdate := filepath.Join(dir, "json_mode_update.pb")
+	require.NoError(t, update.New().Run(currentJSON, nextJSON, currentBlock, jsonModeUpdate))
+
+	configUpdate := readConfigUpdate(t, blockModeUpdate)
+	require.Equal(t, testChannelID, configUpdate.GetChannelId(), "update must target the blocks' channel")
+	require.EqualValues(t, 1, configUpdate.GetWriteSet().GetValues()["HashingAlgorithm"].GetVersion(),
+		"changed value version must be bumped")
+	test.RequireProtoEqual(t, readConfigUpdate(t, jsonModeUpdate), configUpdate)
+}
+
+// TestRunFromBlocksRejectsInvalidBlocks asserts that block mode rejects a pair
+// of blocks it cannot compute an update from, and produces no output file.
+func TestRunFromBlocksRejectsInvalidBlocks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		current []byte
+		next    []byte
+		wantErr string
+	}{
+		{
+			name:    "identical configs",
+			current: marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"),
+			next:    marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"),
+			wantErr: "no differences detected",
+		},
+		{
+			name:    "next block of another channel",
+			current: marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"),
+			next:    marshaledBlock(cb.HeaderType_CONFIG, "other", "SHA384"),
+			wantErr: `is of channel "other", not of channel "arma"`,
+		},
+		{
+			name:    "empty channel id",
+			current: marshaledBlock(cb.HeaderType_CONFIG, "", "SHA256"),
+			next:    marshaledBlock(cb.HeaderType_CONFIG, "", "SHA384"),
+			wantErr: "empty channel id",
+		},
+		{
+			name:    "current is not a block",
+			current: []byte("not a block"),
+			next:    marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA384"),
+			wantErr: "failed to unmarshal config block",
+		},
+		{
+			name:    "next is not a config block",
+			current: marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"),
+			next:    marshaledBlock(cb.HeaderType_ENDORSER_TRANSACTION, testChannelID, "SHA384"),
+			wantErr: "block is not a config block",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			currentBlock := writeFile(t, dir, "current.pb", tc.current)
+			nextBlock := writeFile(t, dir, "next.pb", tc.next)
+			outputPath := filepath.Join(dir, "update.pb")
+
+			err := update.New().RunFromBlocks(currentBlock, nextBlock, outputPath)
+			require.ErrorContains(t, err, tc.wantErr)
+			require.NoFileExists(t, outputPath)
+		})
+	}
+}
+
+// TestRunFromBlocksMissingBlock asserts that a missing next block is reported,
+// and no output file is produced.
+func TestRunFromBlocksMissingBlock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	currentBlock := writeFile(t, dir, "current.pb", marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"))
+	outputPath := filepath.Join(dir, "update.pb")
+
+	err := update.New().RunFromBlocks(currentBlock, filepath.Join(dir, "absent.pb"), outputPath)
+	require.ErrorContains(t, err, "failed to read config block")
+	require.NoFileExists(t, outputPath)
+}
+
+// TestRunFromBlocksRejectsOutputCollidingWithInput asserts that an output that
+// resolves to the next block is rejected before any work, so the command
+// never overwrites the block it reads.
+func TestRunFromBlocksRejectsOutputCollidingWithInput(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	currentBlock := writeFile(t, dir, "current.pb", marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"))
+	nextContent := marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA384")
+	nextBlock := writeFile(t, dir, "next.pb", nextContent)
+
+	err := update.New().RunFromBlocks(currentBlock, nextBlock, filepath.Join(dir, ".", "next.pb"))
+	require.ErrorContains(t, err, "must be a different file from input")
+
+	preserved, err := os.ReadFile(nextBlock)
+	require.NoError(t, err)
+	require.Equal(t, nextContent, preserved, "collision check must run before any write")
+}
+
+// writeConfigJSON writes the JSON of the config of newConfig, and returns its
+// path.
 func writeConfigJSON(t *testing.T, dir, name, algo string) string {
 	t.Helper()
-	config := &cb.Config{ChannelGroup: &cb.ConfigGroup{
+	var buf bytes.Buffer
+	require.NoError(t, protolator.DeepMarshalJSON(&buf, newConfig(algo)))
+
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+	return path
+}
+
+// newConfig returns a minimal common.Config whose single HashingAlgorithm value
+// carries algo.
+func newConfig(algo string) *cb.Config {
+	return &cb.Config{ChannelGroup: &cb.ConfigGroup{
 		Version: 0,
 		Values: map[string]*cb.ConfigValue{
 			"HashingAlgorithm": {
@@ -203,13 +327,44 @@ func writeConfigJSON(t *testing.T, dir, name, algo string) string {
 		},
 		ModPolicy: "Admins",
 	}}
+}
 
-	var buf bytes.Buffer
-	require.NoError(t, protolator.DeepMarshalJSON(&buf, config))
+// marshaledBlock returns a marshaled common.Block whose sole envelope carries a
+// channel header of headerType naming channelID, and the config of newConfig.
+// With the CONFIG header type it is the shape of a config block, which block
+// mode decodes.
+func marshaledBlock(headerType cb.HeaderType, channelID, algo string) []byte {
+	block := protoutil.NewBlock(0, []byte("previous-hash"))
+	block.Data.Data = [][]byte{protoutil.MarshalOrPanic(&cb.Envelope{
+		Payload: protoutil.MarshalOrPanic(&cb.Payload{
+			Header: &cb.Header{
+				ChannelHeader: protoutil.MarshalOrPanic(&cb.ChannelHeader{
+					Type:      int32(headerType),
+					ChannelId: channelID,
+				}),
+			},
+			Data: protoutil.MarshalOrPanic(&cb.ConfigEnvelope{Config: newConfig(algo)}),
+		}),
+	})}
+	return protoutil.MarshalOrPanic(block)
+}
 
+// writeFile writes content to the file name in dir, and returns its path.
+func writeFile(t *testing.T, dir, name string, content []byte) string {
+	t.Helper()
 	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+	require.NoError(t, os.WriteFile(path, content, 0o600))
 	return path
+}
+
+// readConfigUpdate reads the marshaled ConfigUpdate at path.
+func readConfigUpdate(t *testing.T, path string) *cb.ConfigUpdate {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	configUpdate := &cb.ConfigUpdate{}
+	require.NoError(t, proto.Unmarshal(content, configUpdate))
+	return configUpdate
 }
 
 // writeConfigBlock writes a marshaled common.Block whose sole envelope carries a
