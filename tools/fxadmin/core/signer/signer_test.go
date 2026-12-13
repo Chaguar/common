@@ -7,16 +7,20 @@ SPDX-License-Identifier: Apache-2.0
 package signer_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/x509"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
-	"github.com/Chaguar/common/api/msppb"
+	"github.com/Chaguar/common/common/policydsl"
 	"github.com/Chaguar/common/msp"
+	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/common/tools/fxadmin/core/signer"
 	"github.com/Chaguar/common/utils/certificate"
@@ -47,18 +51,22 @@ func TestNewRejectsMissingArguments(t *testing.T) {
 	}
 }
 
+// keyScheme describes a cryptogen key algorithm and the certificate key it must produce.
+type keyScheme struct {
+	keyAlg      string
+	x509Alg     x509.PublicKeyAlgorithm
+	ecdsaCurve  elliptic.Curve
+	mldsaParams mldsa.Parameters
+}
+
 // TestNewLoadsSignerForEachScheme verifies that New loads an MSP generated with each supported key
-// algorithm, that the loaded signer carries a key of that algorithm, and that its signatures verify
-// against its identity as the organization's verifying MSP deserializes it.
+// algorithm, that the loaded signer is an admin carrying a key of that algorithm, and that its
+// signatures verify against its identity as the organization's verifying MSP deserializes it.
 func TestNewLoadsSignerForEachScheme(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		keyAlg      string
-		x509Alg     x509.PublicKeyAlgorithm
-		mldsaParams mldsa.Parameters
-	}{
-		{keyAlg: cryptogen.ECDSA, x509Alg: x509.ECDSA},
+	for _, tc := range []keyScheme{
+		{keyAlg: cryptogen.ECDSA, x509Alg: x509.ECDSA, ecdsaCurve: elliptic.P256()},
 		{keyAlg: cryptogen.ED25519, x509Alg: x509.Ed25519},
 		{keyAlg: cryptogen.MLDSA44, x509Alg: x509.MLDSA, mldsaParams: mldsa.MLDSA44()},
 		{keyAlg: cryptogen.MLDSA65, x509Alg: x509.MLDSA, mldsaParams: mldsa.MLDSA65()},
@@ -75,17 +83,11 @@ func TestNewLoadsSignerForEachScheme(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, orgMSPID, id.GetMSPIdentifier())
 
-			// Check the key type matches the scheme.
+			// Check the Admin's key and its CA's key match the scheme.
 			certPEM, err := id.GetCertificatePEM()
 			require.NoError(t, err)
-			cert, err := certificate.GetCertFromBytes(certPEM)
-			require.NoError(t, err)
-			require.Equal(t, tc.x509Alg, cert.PublicKeyAlgorithm)
-			if tc.x509Alg == x509.MLDSA {
-				key, ok := cert.PublicKey.(*mldsa.PublicKey)
-				require.True(t, ok)
-				require.Equal(t, tc.mldsaParams, key.Parameters())
-			}
+			requireCertKey(t, certPEM, tc)
+			requireCertKey(t, readCACert(t, orgDir), tc)
 
 			// Sign a message.
 			msg := []byte("fxadmin envelope payload")
@@ -95,10 +97,45 @@ func TestNewLoadsSignerForEachScheme(t *testing.T) {
 			// Verify via the org's verifying MSP; a tampered message must fail.
 			verified := deserializeWithOrgMSP(t, orgDir, id)
 			require.NoError(t, verified.Validate())
+			require.NoError(t, verified.SatisfiesPrincipal(policydsl.SignedByMspAdmin(orgMSPID).Identities[0]))
+			require.Error(t, verified.SatisfiesPrincipal(policydsl.SignedByMspPeer(orgMSPID).Identities[0]))
 			require.NoError(t, verified.Verify(msg, sig))
 			require.Error(t, verified.Verify([]byte("tampered payload"), sig))
 		})
 	}
+}
+
+// requireCertKey checks that the PEM certificate carries a public key of the given scheme.
+func requireCertKey(t *testing.T, certPEM []byte, want keyScheme) {
+	t.Helper()
+	cert, err := certificate.GetCertFromBytes(certPEM)
+	require.NoError(t, err)
+	require.Equal(t, want.x509Alg, cert.PublicKeyAlgorithm)
+	switch want.x509Alg {
+	case x509.ECDSA:
+		key, ok := cert.PublicKey.(*ecdsa.PublicKey)
+		require.True(t, ok)
+		require.Equal(t, want.ecdsaCurve, key.Curve)
+	case x509.Ed25519:
+		require.IsType(t, ed25519.PublicKey{}, cert.PublicKey)
+	case x509.MLDSA:
+		key, ok := cert.PublicKey.(*mldsa.PublicKey)
+		require.True(t, ok)
+		require.Equal(t, want.mldsaParams, key.Parameters())
+	default:
+		require.Failf(t, "unexpected algorithm", "%v", want.x509Alg)
+	}
+}
+
+// readCACert returns the PEM signing CA certificate from the organization's MSP.
+func readCACert(t *testing.T, orgDir string) []byte {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(orgDir, cryptogen.MSPDir, cryptogen.CACertsDir, "*.pem"))
+	require.NoError(t, err)
+	require.Len(t, paths, 1)
+	certPEM, err := os.ReadFile(paths[0])
+	require.NoError(t, err)
+	return certPEM
 }
 
 // generateOrg generates a single organization whose CAs and users, including its Admin, all use keyAlg,
@@ -132,8 +169,8 @@ func deserializeWithOrgMSP(t *testing.T, orgDir string, id msp.SigningIdentity) 
 
 	serialized, err := id.Serialize()
 	require.NoError(t, err)
-	creator := &msppb.Identity{}
-	require.NoError(t, proto.Unmarshal(serialized, creator))
+	creator, err := protoutil.UnmarshalIdentity(serialized)
+	require.NoError(t, err)
 	verified, err := verifier.DeserializeIdentity(creator)
 	require.NoError(t, err)
 	return verified
