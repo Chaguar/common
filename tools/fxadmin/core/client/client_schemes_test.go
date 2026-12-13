@@ -7,9 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 package client
 
 import (
+	"crypto/mldsa"
 	"crypto/x509"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,15 +33,27 @@ const (
 	schemeChannelID = "arma"
 	// The client's organization, which the orderer stub trusts.
 	clientOrgMSPID  = "org1"
-	clientOrgDomain = "org1.com"
+	clientOrgDomain = clientOrgMSPID + orgDomainSuffix
 	// Another organization of the same scheme, which the orderer stub does not trust.
 	otherOrgMSPID  = "org2"
-	otherOrgDomain = "org2.com"
+	otherOrgDomain = otherOrgMSPID + orgDomainSuffix
+	// An organization's domain is its MSP ID followed by this suffix.
+	orgDomainSuffix = ".com"
 	// The block number the client seeks.
 	soughtBlock = uint64(7)
 	// How long a client waits on a connection that cannot be established.
 	failedDialTimeout = time.Second
+	// The error a client reports when it cannot connect to the orderer.
+	dialFailure = "failed to dial"
 )
+
+// keyScheme is a supported key algorithm: its cryptogen name, the public key algorithm of its certificates, and,
+// for ML-DSA, the parameter set of its keys.
+type keyScheme struct {
+	keyAlg      string
+	x509Alg     x509.PublicKeyAlgorithm
+	mldsaParams mldsa.Parameters
+}
 
 // tlsMode is how the client and the orderer stub secure their connection.
 type tlsMode int
@@ -57,15 +71,12 @@ const (
 func TestClientAgainstOrdererForEachScheme(t *testing.T) {
 	t.Parallel()
 
-	for _, scheme := range []struct {
-		keyAlg  string
-		x509Alg x509.PublicKeyAlgorithm
-	}{
+	for _, scheme := range []keyScheme{
 		{keyAlg: cryptogen.ECDSA, x509Alg: x509.ECDSA},
 		{keyAlg: cryptogen.ED25519, x509Alg: x509.Ed25519},
-		{keyAlg: cryptogen.MLDSA44, x509Alg: x509.MLDSA},
-		{keyAlg: cryptogen.MLDSA65, x509Alg: x509.MLDSA},
-		{keyAlg: cryptogen.MLDSA87, x509Alg: x509.MLDSA},
+		{keyAlg: cryptogen.MLDSA44, x509Alg: x509.MLDSA, mldsaParams: mldsa.MLDSA44()},
+		{keyAlg: cryptogen.MLDSA65, x509Alg: x509.MLDSA, mldsaParams: mldsa.MLDSA65()},
+		{keyAlg: cryptogen.MLDSA87, x509Alg: x509.MLDSA, mldsaParams: mldsa.MLDSA87()},
 	} {
 		t.Run(scheme.keyAlg, func(t *testing.T) {
 			t.Parallel()
@@ -75,11 +86,10 @@ func TestClientAgainstOrdererForEachScheme(t *testing.T) {
 
 			// The identity and the TLS material are of the scheme under test.
 			userDir := clientUserDir(clientOrg)
-			requireCertAlgorithm(t, scheme.x509Alg, filepath.Join(userDir, cryptogen.MSPDir,
+			requireCertScheme(t, scheme, filepath.Join(userDir, cryptogen.MSPDir,
 				cryptogen.SignCertsDir, "client@"+clientOrgDomain+"-cert.pem"))
-			requireCertAlgorithm(t, scheme.x509Alg, filepath.Join(userDir, cryptogen.TLSDir, "client.crt"))
-			requireCertAlgorithm(t, scheme.x509Alg,
-				filepath.Join(ordererDir(clientOrg), cryptogen.TLSDir, "server.crt"))
+			requireCertScheme(t, scheme, filepath.Join(userDir, cryptogen.TLSDir, "client.crt"))
+			requireCertScheme(t, scheme, filepath.Join(ordererDir(clientOrg), cryptogen.TLSDir, "server.crt"))
 
 			// success cases
 			for _, tc := range []struct {
@@ -114,39 +124,47 @@ func TestClientAgainstOrdererForEachScheme(t *testing.T) {
 			for _, tc := range []struct {
 				name         string
 				verifierDir  string
-				verifierID   string
+				clientDir    string
 				serverMode   tlsMode
 				clientMode   tlsMode
 				trustedCADir string
 				expectedErr  string
 			}{
 				{
+					// The verifier is the other org's MSP under the client's MSP ID, so the signer is rejected
+					// by certificate validation rather than by an MSP ID mismatch.
 					name:        "orderer does not trust the signer",
-					verifierDir: otherOrg, verifierID: otherOrgMSPID,
+					verifierDir: otherOrg, clientDir: clientOrg,
 					serverMode: plaintext, clientMode: plaintext, trustedCADir: clientOrg,
 					expectedErr: cb.Status_FORBIDDEN.String(),
 				},
 				{
 					name:        "client does not trust the orderer TLS certificate",
-					verifierDir: clientOrg, verifierID: clientOrgMSPID,
+					verifierDir: clientOrg, clientDir: clientOrg,
 					serverMode: serverTLS, clientMode: serverTLS, trustedCADir: otherOrg,
-					expectedErr: "failed to dial",
+					expectedErr: dialFailure,
 				},
 				{
 					name:        "client without a TLS certificate under mutual TLS",
-					verifierDir: clientOrg, verifierID: clientOrgMSPID,
+					verifierDir: clientOrg, clientDir: clientOrg,
 					serverMode: mutualTLS, clientMode: serverTLS, trustedCADir: clientOrg,
-					expectedErr: "failed to dial",
+					expectedErr: dialFailure,
+				},
+				{
+					name:        "orderer does not trust the client TLS certificate under mutual TLS",
+					verifierDir: clientOrg, clientDir: otherOrg,
+					serverMode: mutualTLS, clientMode: mutualTLS, trustedCADir: clientOrg,
+					expectedErr: dialFailure,
 				},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
 					endpoint := test.StartOrdererServer(t, test.OrdererConfig{
-						Verifier: loadVerifyingMSP(t, tc.verifierDir, tc.verifierID),
+						Verifier: loadVerifyingMSP(t, tc.verifierDir, clientOrgMSPID),
 						SecOpts:  serverSecOpts(t, clientOrg, tc.serverMode),
 					})
 					info := connInfo(endpoint, tlsCACert(t, tc.trustedCADir))
-					c := loadSchemeClient(t, clientOrg, tc.clientMode, info)
+					c := loadSchemeClient(t, tc.clientDir, tc.clientMode, info)
 					// A failed TLS handshake surfaces only when the dial times out.
 					c.clientConfig.DialTimeout = failedDialTimeout
 
@@ -161,6 +179,24 @@ func TestClientAgainstOrdererForEachScheme(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestOrdererRejectsUnboundSeekUnderMutualTLS asserts the orderer stub rejects a seek envelope whose TLS
+// certificate hash is not the client's. The client always binds the right hash, so the test overrides it. The
+// binding check does not depend on the key algorithm, so ECDSA alone is enough.
+func TestOrdererRejectsUnboundSeekUnderMutualTLS(t *testing.T) {
+	t.Parallel()
+	root := generateSchemeOrgs(t, cryptogen.ECDSA)
+	clientOrg := filepath.Join(root, cryptogen.OrdererOrganizationsDir, clientOrgDomain)
+	endpoint := test.StartOrdererServer(t, test.OrdererConfig{
+		Verifier: loadVerifyingMSP(t, clientOrg, clientOrgMSPID),
+		SecOpts:  serverSecOpts(t, clientOrg, mutualTLS),
+	})
+	c := loadSchemeClient(t, clientOrg, mutualTLS, connInfo(endpoint, tlsCACert(t, clientOrg)))
+	c.tlsCertHash = []byte("not the client TLS certificate hash")
+
+	_, err := c.FetchBlock(seek.ByNumber(soughtBlock))
+	require.ErrorContains(t, err, cb.Status_FORBIDDEN.String())
 }
 
 // generateSchemeOrgs generates the client's and the other orderer organization, each with an orderer node and a
@@ -193,13 +229,13 @@ func schemeOrgSpec(t *testing.T, mspID, domain, keyAlg string) cryptogen.OrgSpec
 	}
 }
 
-// loadSchemeClient builds a client that signs with the client user of orgDir, secures its connection per mode,
-// and targets the orderer described by info.
+// loadSchemeClient builds a client that signs with the client user of orgDir under that organization's MSP ID,
+// secures its connection per mode, and targets the orderer described by info.
 func loadSchemeClient(t *testing.T, orgDir string, mode tlsMode, info *ordererconn.Info) *Client {
 	t.Helper()
 	userDir := clientUserDir(orgDir)
 	config := &user.Config{MSP: user.MSPConfig{
-		LocalMspID:  clientOrgMSPID,
+		LocalMspID:  strings.TrimSuffix(filepath.Base(orgDir), orgDomainSuffix),
 		LocalMspDir: filepath.Join(userDir, cryptogen.MSPDir),
 	}}
 	if mode != plaintext {
@@ -275,12 +311,18 @@ func tlsCACert(t *testing.T, orgDir string) []byte {
 	return readTestFile(t, filepath.Join(ordererDir(orgDir), cryptogen.TLSDir, cryptogen.CaCertFile))
 }
 
-// requireCertAlgorithm asserts the certificate PEM at path carries a public key of alg.
-func requireCertAlgorithm(t *testing.T, alg x509.PublicKeyAlgorithm, path string) {
+// requireCertScheme asserts the certificate PEM at path carries a public key of scheme, including its ML-DSA
+// parameter set.
+func requireCertScheme(t *testing.T, scheme keyScheme, path string) {
 	t.Helper()
 	cert, err := certificate.GetCertFromBytes(readTestFile(t, path))
 	require.NoError(t, err)
-	require.Equal(t, alg, cert.PublicKeyAlgorithm, path)
+	require.Equal(t, scheme.x509Alg, cert.PublicKeyAlgorithm, path)
+	if scheme.x509Alg == x509.MLDSA {
+		key, ok := cert.PublicKey.(*mldsa.PublicKey)
+		require.True(t, ok, path)
+		require.Equal(t, scheme.mldsaParams, key.Parameters(), path)
+	}
 }
 
 // readTestFile returns the content of the file at path.
