@@ -20,6 +20,7 @@ import (
 
 	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/protolator/protoext/peerext"
+	"github.com/Chaguar/common/tools/fxadmin/core/helpers"
 )
 
 // Keys of an organization definition: the org's name, its key under the
@@ -45,7 +46,7 @@ func (*Handler) AppAdd(orgPath, blockPath string) error {
 	if err != nil {
 		return err
 	}
-	block, err := readAndDecodeConfigBlock(blockPath)
+	block, err := helpers.ReadAndDecodeConfigBlock(blockPath)
 	if err != nil {
 		return err
 	}
@@ -81,7 +82,7 @@ func (*Handler) AppAdd(orgPath, blockPath string) error {
 func (*Handler) AppRemove(org, blockPath string) error {
 	logger.Debugf("modify app remove: org=%s block=%s", org, blockPath)
 
-	block, err := readAndDecodeConfigBlock(blockPath)
+	block, err := helpers.ReadAndDecodeConfigBlock(blockPath)
 	if err != nil {
 		return err
 	}

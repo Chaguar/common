@@ -8,6 +8,7 @@ package update_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -144,7 +145,7 @@ func TestRunMalformedBlock(t *testing.T) {
 	outputPath := filepath.Join(dir, "update.pb")
 
 	err := update.New().Run(currentPath, modifiedPath, blockPath, outputPath)
-	require.ErrorContains(t, err, "failed to read channel id from config block")
+	require.ErrorContains(t, err, "failed to unmarshal config block")
 	require.NoFileExists(t, outputPath)
 }
 
@@ -162,6 +163,24 @@ func TestRunEmptyChannelID(t *testing.T) {
 
 	err := update.New().Run(currentPath, modifiedPath, blockPath, outputPath)
 	require.ErrorContains(t, err, "empty channel id")
+	require.NoFileExists(t, outputPath)
+}
+
+// TestRunRejectsNonConfigBlock asserts that a current block that is not a
+// config block, such as a data block, is rejected rather than lending its
+// channel ID to the ConfigUpdate.
+func TestRunRejectsNonConfigBlock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	currentPath := writeConfigJSON(t, dir, "current.json", "SHA256")
+	modifiedPath := writeConfigJSON(t, dir, "modified.json", "SHA384")
+	blockPath := writeFile(t, dir, "current_block.pb",
+		marshaledBlock(cb.HeaderType_ENDORSER_TRANSACTION, testChannelID, "SHA256"))
+	outputPath := filepath.Join(dir, "update.pb")
+
+	err := update.New().Run(currentPath, modifiedPath, blockPath, outputPath)
+	require.ErrorContains(t, err, "block is not a config block")
 	require.NoFileExists(t, outputPath)
 }
 
@@ -233,7 +252,13 @@ func TestRunFromBlocksRejectsInvalidBlocks(t *testing.T) {
 			name:    "next block of another channel",
 			current: marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"),
 			next:    marshaledBlock(cb.HeaderType_CONFIG, "other", "SHA384"),
-			wantErr: `is of channel "other", not of channel "arma"`,
+			wantErr: fmt.Sprintf("is of channel %q, not of channel %q", "other", testChannelID),
+		},
+		{
+			name:    "next block edited from an older config block",
+			current: marshaledBlockOfSequence(cb.HeaderType_CONFIG, testChannelID, "SHA256", 3),
+			next:    marshaledBlockOfSequence(cb.HeaderType_CONFIG, testChannelID, "SHA384", 2),
+			wantErr: "has config sequence 2, not sequence 3",
 		},
 		{
 			name:    "empty channel id",
@@ -283,22 +308,36 @@ func TestRunFromBlocksMissingBlock(t *testing.T) {
 }
 
 // TestRunFromBlocksRejectsOutputCollidingWithInput asserts that an output that
-// resolves to the next block is rejected before any work, so the command
-// never overwrites the block it reads.
+// resolves to either block is rejected before any work, so the command never
+// overwrites a block it reads.
 func TestRunFromBlocksRejectsOutputCollidingWithInput(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	for _, tc := range []struct {
+		name   string
+		output string
+	}{
+		{name: "output resolves to the current block", output: "current.pb"},
+		{name: "output resolves to the next block", output: "next.pb"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			currentContent := marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256")
+			nextContent := marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA384")
+			currentBlock := writeFile(t, dir, "current.pb", currentContent)
+			nextBlock := writeFile(t, dir, "next.pb", nextContent)
 
-	currentBlock := writeFile(t, dir, "current.pb", marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA256"))
-	nextContent := marshaledBlock(cb.HeaderType_CONFIG, testChannelID, "SHA384")
-	nextBlock := writeFile(t, dir, "next.pb", nextContent)
+			// A distinct path string that resolves to the block.
+			err := update.New().RunFromBlocks(currentBlock, nextBlock, filepath.Join(dir, ".", tc.output))
+			require.ErrorContains(t, err, "must be a different file from input")
 
-	err := update.New().RunFromBlocks(currentBlock, nextBlock, filepath.Join(dir, ".", "next.pb"))
-	require.ErrorContains(t, err, "must be a different file from input")
-
-	preserved, err := os.ReadFile(nextBlock)
-	require.NoError(t, err)
-	require.Equal(t, nextContent, preserved, "collision check must run before any write")
+			for path, content := range map[string][]byte{currentBlock: currentContent, nextBlock: nextContent} {
+				preserved, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, content, preserved, "collision check must run before any write")
+			}
+		})
+	}
 }
 
 // writeConfigJSON writes the JSON of the config of newConfig, and returns its
@@ -329,11 +368,19 @@ func newConfig(algo string) *cb.Config {
 	}}
 }
 
-// marshaledBlock returns a marshaled common.Block whose sole envelope carries a
-// channel header of headerType naming channelID, and the config of newConfig.
-// With the CONFIG header type it is the shape of a config block, which block
-// mode decodes.
+// marshaledBlock returns the marshaled block of marshaledBlockOfSequence, with
+// config sequence 0.
 func marshaledBlock(headerType cb.HeaderType, channelID, algo string) []byte {
+	return marshaledBlockOfSequence(headerType, channelID, algo, 0)
+}
+
+// marshaledBlockOfSequence returns a marshaled common.Block whose sole envelope
+// carries a channel header of headerType naming channelID, and the config of
+// newConfig, with the config sequence. With the CONFIG header type it is the
+// shape of a config block, which block mode decodes.
+func marshaledBlockOfSequence(headerType cb.HeaderType, channelID, algo string, sequence uint64) []byte {
+	config := newConfig(algo)
+	config.Sequence = sequence
 	block := protoutil.NewBlock(0, []byte("previous-hash"))
 	block.Data.Data = [][]byte{protoutil.MarshalOrPanic(&cb.Envelope{
 		Payload: protoutil.MarshalOrPanic(&cb.Payload{
@@ -343,7 +390,7 @@ func marshaledBlock(headerType cb.HeaderType, channelID, algo string) []byte {
 					ChannelId: channelID,
 				}),
 			},
-			Data: protoutil.MarshalOrPanic(&cb.ConfigEnvelope{Config: newConfig(algo)}),
+			Data: protoutil.MarshalOrPanic(&cb.ConfigEnvelope{Config: config}),
 		}),
 	})}
 	return protoutil.MarshalOrPanic(block)
@@ -375,23 +422,9 @@ func writeConfigBlock(t *testing.T, dir string) string {
 	return writeConfigBlockWithChannelID(t, dir, testChannelID)
 }
 
-// writeConfigBlockWithChannelID writes a marshaled common.Block whose sole
-// envelope carries a channel header naming channelID, and returns its path.
+// writeConfigBlockWithChannelID writes the config block of marshaledBlock,
+// whose channel header names channelID, and returns its path.
 func writeConfigBlockWithChannelID(t *testing.T, dir, channelID string) string {
 	t.Helper()
-	block := protoutil.NewBlock(0, []byte("previous-hash"))
-	block.Data.Data = [][]byte{protoutil.MarshalOrPanic(&cb.Envelope{
-		Payload: protoutil.MarshalOrPanic(&cb.Payload{
-			Header: &cb.Header{
-				ChannelHeader: protoutil.MarshalOrPanic(&cb.ChannelHeader{
-					Type:      int32(cb.HeaderType_CONFIG),
-					ChannelId: channelID,
-				}),
-			},
-		}),
-	})}
-
-	path := filepath.Join(dir, "current_block.pb")
-	require.NoError(t, os.WriteFile(path, protoutil.MarshalOrPanic(block), 0o600))
-	return path
+	return writeFile(t, dir, "current_block.pb", marshaledBlock(cb.HeaderType_CONFIG, channelID, "SHA256"))
 }

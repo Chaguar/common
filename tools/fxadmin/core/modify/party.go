@@ -65,7 +65,7 @@ func (*Handler) PartyAdd(partyPath, blockPath string) error {
 	if err != nil {
 		return err
 	}
-	block, err := readAndDecodeConfigBlock(blockPath)
+	block, err := helpers.ReadAndDecodeConfigBlock(blockPath)
 	if err != nil {
 		return err
 	}
@@ -187,7 +187,7 @@ func addConsenter(orderer *cb.ConfigGroup, consenter *cb.Consenter) ([]*cb.Conse
 func (*Handler) PartyRemove(partyID uint32, blockPath string) error {
 	logger.Debugf("modify party remove: partyID=%d block=%s", partyID, blockPath)
 
-	block, err := readAndDecodeConfigBlock(blockPath)
+	block, err := helpers.ReadAndDecodeConfigBlock(blockPath)
 	if err != nil {
 		return err
 	}

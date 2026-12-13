@@ -14,6 +14,7 @@ import (
 	"github.com/cockroachdb/errors"
 
 	"github.com/Chaguar/common/common/channelconfig"
+	"github.com/Chaguar/common/tools/fxadmin/core/helpers"
 	"github.com/Chaguar/common/tools/fxadmin/core/modify/change"
 )
 
@@ -37,7 +38,7 @@ func (*Handler) KnownCerts(ch change.KnownCerts) error {
 	if err != nil {
 		return err
 	}
-	block, err := readAndDecodeConfigBlock(ch.BlockPath)
+	block, err := helpers.ReadAndDecodeConfigBlock(ch.BlockPath)
 	if err != nil {
 		return err
 	}

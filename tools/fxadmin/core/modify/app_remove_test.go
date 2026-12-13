@@ -9,6 +9,7 @@ package modify_test
 import (
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/common/tools/fxadmin/core/helpers"
 	"github.com/Chaguar/common/tools/fxadmin/core/modify"
+	"github.com/Chaguar/common/tools/fxadmin/core/update"
 	"github.com/Chaguar/common/utils/test"
 )
 
@@ -167,6 +169,40 @@ func TestAppRemoveRejects(t *testing.T) {
 			requireArmaBlockUnchanged(t, blockPath, tc.block)
 		})
 	}
+}
+
+// TestModifyThenComputeUpdateFromBlocks runs the flow block mode of
+// compute-update is for: copy a config block, edit the copy with a modify
+// command, and compute the update from the two blocks. The update targets the
+// block's channel, and holds the edit alone: the Application group, read at
+// its current version and written at the next one without the removed org.
+func TestModifyThenComputeUpdateFromBlocks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	block := newAppRemoveTestBlock(t)
+	currentBlock := filepath.Join(dir, "current.pb")
+	nextBlock := filepath.Join(dir, "next.pb")
+	outputPath := filepath.Join(dir, "update.pb")
+	require.NoError(t, os.WriteFile(currentBlock, block, 0o600))
+	require.NoError(t, os.WriteFile(nextBlock, block, 0o600))
+
+	require.NoError(t, modify.New().AppRemove(appTestNewOrg, nextBlock))
+	require.NoError(t, update.New().RunFromBlocks(currentBlock, nextBlock, outputPath))
+
+	content, err := os.ReadFile(outputPath)
+	require.NoError(t, err)
+	configUpdate := &cb.ConfigUpdate{}
+	require.NoError(t, proto.Unmarshal(content, configUpdate))
+	require.Equal(t, testChannelID, configUpdate.GetChannelId())
+
+	readApp := configUpdate.GetReadSet().GetGroups()[channelconfig.ApplicationGroupKey]
+	require.NotNil(t, readApp, "the read set must hold the Application group")
+	require.Zero(t, readApp.GetVersion())
+
+	writeApp := configUpdate.GetWriteSet().GetGroups()[channelconfig.ApplicationGroupKey]
+	require.NotNil(t, writeApp, "the write set must hold the Application group")
+	require.Equal(t, uint64(1), writeApp.GetVersion())
+	require.Equal(t, []string{appTestExistingOrg}, slices.Sorted(maps.Keys(writeApp.GetGroups())))
 }
 
 // newAppRemoveTestBlock returns a marshaled ARMA config block of an orderer
