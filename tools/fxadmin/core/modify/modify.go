@@ -39,20 +39,6 @@ func New() *Handler {
 	return &Handler{}
 }
 
-// readAndDecodeConfigBlock reads the config block file at path and decodes it
-// down to its config.
-func readAndDecodeConfigBlock(path string) (*helpers.ConfigBlock, error) {
-	block, err := helpers.ReadConfigBlock(path)
-	if err != nil {
-		return nil, err
-	}
-	configBlock, err := helpers.DecodeConfigBlock(block)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode config block %q: %w", path, err)
-	}
-	return configBlock, nil
-}
-
 // validateEncodeAndWriteConfigBlock checks that the block's edited config still
 // builds a channel config bundle, encodes the config back into the block, and
 // writes the block to the file at path, in place. An invalid edit is rejected

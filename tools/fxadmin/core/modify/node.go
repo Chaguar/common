@@ -86,7 +86,7 @@ func (*Handler) PartyNode(ch change.Node) error {
 	if err != nil {
 		return err
 	}
-	block, err := readAndDecodeConfigBlock(ch.BlockPath)
+	block, err := helpers.ReadAndDecodeConfigBlock(ch.BlockPath)
 	if err != nil {
 		return err
 	}

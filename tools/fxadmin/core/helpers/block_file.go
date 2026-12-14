@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package helpers
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/cockroachdb/errors"
@@ -29,6 +30,22 @@ func ReadConfigBlock(path string) (*cb.Block, error) {
 		return nil, errors.Wrapf(err, "failed to unmarshal config block %q", path)
 	}
 	return block, nil
+}
+
+// ReadAndDecodeConfigBlock reads the config block file at path and decodes it
+// down to its config. It is shared by the modify commands, which edit the
+// block, and by compute-update, which reads its current block and, in block
+// mode, its next block.
+func ReadAndDecodeConfigBlock(path string) (*ConfigBlock, error) {
+	block, err := ReadConfigBlock(path)
+	if err != nil {
+		return nil, err
+	}
+	configBlock, err := DecodeConfigBlock(block)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode config block %q: %w", path, err)
+	}
+	return configBlock, nil
 }
 
 // WriteBlock marshals block and writes it to path.

@@ -21,6 +21,7 @@ import (
 	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/api/ordererpb"
 	"github.com/Chaguar/common/common/channelconfig"
+	"github.com/Chaguar/common/tools/fxadmin/core/helpers"
 	"github.com/Chaguar/common/tools/fxadmin/core/modify/change"
 )
 
@@ -87,7 +88,7 @@ func (*Handler) PartyCA(ch change.CA) error {
 	if err != nil {
 		return err
 	}
-	block, err := readAndDecodeConfigBlock(ch.BlockPath)
+	block, err := helpers.ReadAndDecodeConfigBlock(ch.BlockPath)
 	if err != nil {
 		return err
 	}
