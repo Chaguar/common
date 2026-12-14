@@ -83,7 +83,7 @@ the **`doc-audit`** skill.
 ├── protolator/   # reflective JSON <-> protobuf translation (engine behind configtxlator)
 ├── protoutil/    # block, tx, proposal, signed-data helpers
 ├── cmd/          # thin CLI main.go entry points -> delegate to tools/
-├── tools/        # CLI implementations (configtxgen, configtxlator, cryptogen, fxadmin) + shared pkg/, fileutil/
+├── tools/        # CLI implementations (configtxgen, configtxlator, cryptogen, chadmin) + shared pkg/, fileutil/
 ├── utils/        # testcrypto, test (proto require helpers), certificate
 ├── sampleconfig/ # sample configtx.yaml, core.yaml, crypto material, embedded config
 ├── docs/         # docs/configtx.md — the config/genesis reference
