@@ -19,14 +19,16 @@ import (
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+
+	"github.com/Chaguar/common/utils/connection"
 )
 
 // Configuration defaults
 
 // Max send and receive bytes for grpc clients and servers
 const (
-	DefaultMaxRecvMsgSize = 100 * 1024 * 1024
-	DefaultMaxSendMsgSize = 100 * 1024 * 1024
+	DefaultMaxRecvMsgSize = connection.MaxMsgSize
+	DefaultMaxSendMsgSize = connection.MaxMsgSize
 )
 
 var (
@@ -229,10 +231,8 @@ func (so SecureOptions) TLSConfig() (*tls.Config, error) {
 	}
 	if len(so.ServerRootCAs) > 0 {
 		tlsConfig.RootCAs = x509.NewCertPool()
-		for _, certBytes := range so.ServerRootCAs {
-			if !tlsConfig.RootCAs.AppendCertsFromPEM(certBytes) {
-				return nil, errors.New("error adding root certificate")
-			}
+		if !connection.ExtendCertPool(tlsConfig.RootCAs, so.ServerRootCAs...) {
+			return nil, errors.New("error adding root certificate")
 		}
 	}
 

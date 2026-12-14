@@ -318,7 +318,7 @@ func TestNewClientConfig(t *testing.T) {
 			ClientKey:  filepath.Join(t.TempDir(), "absent.key"),
 		}}
 		_, err := newClientConfig(config, info)
-		require.ErrorContains(t, err, "failed to read file")
+		require.ErrorContains(t, err, "failed to load client certificate")
 	})
 
 	t.Run("missing client key file errors when the cert is present", func(t *testing.T) {
@@ -330,7 +330,7 @@ func TestNewClientConfig(t *testing.T) {
 			ClientKey:  filepath.Join(t.TempDir(), "absent.key"),
 		}}
 		_, err := newClientConfig(config, info)
-		require.ErrorContains(t, err, "failed to read file")
+		require.ErrorContains(t, err, "failed to load client private key")
 	})
 }
 
