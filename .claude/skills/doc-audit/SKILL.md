@@ -43,7 +43,8 @@ git diff "$base"          # the full diff
 ```
 
 When you are on `main`, `base` equals `HEAD`, so it degrades to the uncommitted diff — the correct
-fallback.
+fallback. When the caller gives a base ref (a PR review does), use it wherever this skill says
+`main`: a local `main` may be behind the PR's base.
 
 From the diff, extract the change vocabulary you will grep for in Step 3:
 
@@ -74,6 +75,16 @@ scripts/license-lint.sh   # license headers (also part of `make lint`)
 - **`make lint-proto` / `make lint-asn1` fail** → a proto/schema bug (e.g. the `Tx` change was not
   mirrored in `asn1_tx_schema.asn`). That is a code bug for the developer — put it under **Must-fix**,
   don't try to "regenerate" a schema.
+- **Report-only mode** (a PR review asks for it): leave the checkout as the author left it.
+  - Run `make proto` only if `git status --porcelain` is empty. Detect drift with
+    `git status --porcelain -- api/`, which also lists newly generated files a plain `git diff`
+    misses. Put each changed or new file under **Must-fix** as "run `make proto`: `<files>` are
+    stale", then clean up with `git restore -- api/ && git clean -fdq -- api/` (safe, because the
+    tree was clean before).
+  - With uncommitted changes present, skip `make proto` and say so.
+  - If the caller says nothing may be built or run, skip Tier A entirely and say so. If the caller
+    supplies the diff, use it for Step 1 instead of running `git diff`.
+  - Nothing goes under **Auto-fixed** in this mode.
 - There are **no generated documentation files** in this repo (no metrics/CLI/sample-tree docs), so
   there is nothing else to auto-fix. Everything below is report-only.
 
@@ -133,7 +144,8 @@ Return one Markdown report, these four sections, in this order. Omit a section o
 ## Guardrails
 
 - **Never edit** prose, agent-instruction, or skill files. Tier A only regenerates *generated code*
-  (`make proto`); everything else is a suggested edit in the report.
+  (`make proto`); in report-only mode it may run `make proto` to detect drift, then restores the
+  files and reports them under **Must-fix**. Everything else is a suggested edit in the report.
 - **Diff-grounded only.** Every finding must trace to a specific change in Step 1's diff. Do not
   report pre-existing doc issues unrelated to this change.
 - **State uncertainty.** If you cannot confirm a reference is stale, mark it "⚠️ possible" in

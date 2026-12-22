@@ -110,7 +110,7 @@ The formal headers, in order (all but Type of change and Description are optiona
 
 #### Additional details (Optional)
 
-<Optional: implementation notes, how it was tested, deferred follow-ups, notes to reviewers.>
+<Optional: implementation notes, deferred follow-ups, notes to reviewers.>
 
 #### Related issues
 
@@ -127,7 +127,8 @@ reviewer/developer *what this change does* — what they'll find in the diff. So
   path added).
 - Describe only what *this* diff changes. Do **not** restate the motivation, the problem, or
   the gap; do **not** propose future work; do **not** list success criteria — all of that is
-  the issue's job.
+  the issue's job. The PR describes the change; the issue makes the case. Repeating it just
+  makes the reviewer read the same thing twice.
 - No selling, no background essay. A few tight bullets usually suffice; a one-line change can
   be one line.
 
@@ -146,6 +147,15 @@ section only for a genuinely untracked, trivial change (e.g. a routine dependenc
 next step), a `---------` separator (inserted by GitHub's squash when it concatenates
 commits), or **labels** — labels live on the PR/issue and are applied via `gh`
 (e.g. `gh pr edit --add-label ...`), never written into the message text.
+
+**Don't narrate verification or CI in the body.** No `Verified:` / `Testing` rundown of the
+`go test`, `make lint`, or `make test` runs you did — CI runs the full suite against every PR, so
+a local pass/fail checklist is noise the reviewer skips. You still run the relevant tests and lint
+before submitting (see the `development` skill); you just don't restate them in the message. The
+one exception is a step a *reviewer* must run to observe the effect — a manual repro, a specific
+config, or a benchmark command with its numbers — which belongs in `#### Additional details` as
+reproduction instructions, not as a checklist of what already passed. This deliberately overrides
+the template's "Summarize how the pull request was tested" prompt: CI already shows it.
 
 ### 4. Show the message, then commit with sign-off
 

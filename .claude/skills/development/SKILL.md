@@ -2,7 +2,8 @@
 name: development
 description: >-
   Conventions for writing NEW Go code in the Chaguar Common library: matching the
-  Fabric-ported style, license headers, the strict golangci-lint set, error handling
+  Fabric-ported style, long-term maintainability (fix at the root, shape pass,
+  self-review), license headers, the strict golangci-lint set, error handling
   (cockroachdb/errors), logging (flogging), Go 1.27 idioms, and reuse of protoutil /
   common / utils helpers. Use this skill BEFORE writing or modifying any Go source in
   this repository — adding or changing a package, function, proto/ASN.1 API, or config
@@ -48,6 +49,90 @@ Before writing, read the neighbouring files in the package you're touching.
 - **No premature interfaces.** The `ireturn` linter blocks returning interfaces; return concrete
   types. Interfaces are for real pluggable seams (and the codebase has many ported ones — extend
   those in place rather than inventing parallel abstractions).
+- **Plain beats clever; short and plain beats both.** Add a line only when it makes the code
+  easier to follow. A line that carries nothing is a cost.
+
+## You own this code for its whole life
+
+Treat every change as code you will maintain for years. You will be the next reader, the next
+debugger, and the author of the next change on top of it — and so will every Chaguar repo that
+imports this library. Working code is the minimum. The goal is code the next change can build on
+without first untangling it.
+
+Complexity is never added in one step. It builds up from many small shortcuts that each looked
+harmless: a workaround instead of a fix, one more flag, one more nesting level, a comment instead
+of a clearer structure. Each one saves minutes now and costs every later change. So:
+
+- **Fix the problem where it lives.** If a helper misleads callers, or a shared function has the
+  bug, fix that function, not your call site. A workaround plus a comment explaining it leaves the
+  trap in place for the next caller — here, often a caller in another repo you can't see.
+- **After it works, make it shorter and flatter.** This is a separate step, done before you call
+  the change finished (see "Shape pass" below).
+- **Delete what changes nothing.** For every check, wrap, retry, field, parameter or config knob
+  you added, ask which test fails or which behavior changes without it. If none does, delete it.
+- **Leave the surrounding code better, within scope.** If your change lands in a function you
+  wrote or are substantially rewriting and it is now too nested or too long, restructure the part
+  you touch. In **ported Fabric code** the prime directive wins: keep the upstream structure and
+  add your lines in its idiom, since a restructure there costs every future re-sync. Unrelated
+  cleanups go in a separate PR.
+
+### Shape pass
+
+Once the code works and the tests pass, reread each function you wrote or substantially changed
+and rewrite it into the shortest form that still reads plainly. The linters catch only the
+extremes (`gocognit` 15, `maintidx`). Most hard-to-follow code is well under those limits.
+
+Moves, in the order to try them:
+
+1. **Happy path on the left edge.** Handle errors and edge cases first and return. Flip an `if`
+   whose `else` returns. The last line is the normal `return`.
+2. **Turn a long `if`/`else if` chain into a `switch`**, or into a lookup table when the branches
+   differ only in data.
+3. **Replace a flag variable** that is set in one place and checked later with a direct `return`,
+   `continue`, or a call.
+4. **Use the construct a reader expects.** `continue` to skip the rest of an iteration, not a
+   `break` that happens to exit a one-pass loop. A plain receive, not a `select` that never blocks.
+5. **Move a deeply nested block into its own function** when it is a distinct step (the
+   complexity exception in "Code organization" below).
+6. **Merge near-duplicate branches or loops** when they differ in one value.
+
+```go
+// BEFORE: three levels deep, happy path buried in the middle.
+for _, env := range envs {
+	if env != nil {
+		if !seen[txID(env)] {
+			if err := add(env); err != nil {
+				return err
+			}
+			seen[txID(env)] = true
+		}
+	}
+}
+
+// AFTER: one level; each skip reason reads on its own line.
+for _, env := range envs {
+	if env == nil || seen[txID(env)] {
+		continue
+	}
+	if err := add(env); err != nil {
+		return err
+	}
+	seen[txID(env)] = true
+}
+```
+
+## Comments explain *why*, not *what*
+
+A comment earns its place only if it tells the reader something the code cannot: the reasoning
+behind a choice, a non-obvious invariant, a trade-off, an edge case that looks like a bug but
+isn't, or why this code diverges from upstream Fabric. A comment that restates the next line rots
+the moment the code changes underneath it — delete it.
+
+Keep doc comments to what the signature can't say, down to the `godot`-enforced one-line summary
+when nothing more is needed. A comment longer than the function it documents is explaining
+mechanics that belong in the code (better names, an extracted helper); keep the one or two
+load-bearing sentences, or point to where the fuller rationale lives (`docs/configtx.md`, a field
+comment). Leave ported Fabric comments as they are unless the code they explain changed.
 
 ## Step 0 — reuse before you write
 
@@ -95,6 +180,18 @@ skill. Key helpers, all native to this repo: `testcrypto.CreateOrExtendConfigBlo
   the same package. Add new proto helpers there, not in a separate package.
 - **Doc comments end with a period** (`godot`), and exported sentinel errors are named `ErrXxx`
   (`errname`).
+
+For code you write (ported files keep Fabric's layout):
+
+- **Caller before callee.** A file reads top-down: exported entry points first, then the helpers
+  they call; methods of one type together, constructor first; free utility helpers at the bottom.
+- **Blank lines mark steps.** Separate setup from use, a guard-clause block from the main body,
+  and distinct steps of a function. Don't break *inside* one step: related declarations, a guard
+  and its `return`, and a struct literal's fields stay together.
+- **Don't fragment, but do manage complexity.** Keep a cohesive function whole; extract a helper
+  when the logic is reused or is a genuinely distinct step. Past `gocognit` 15, extracting to
+  bring complexity down is fine even for a single caller; reach for a scoped `//nolint:gocognit`
+  only when the logic doesn't split cleanly.
 
 ## Error handling
 
@@ -167,6 +264,11 @@ read **`references/proto-asn1-and-config.md`** before:
 
 Before you consider the change done (see `AGENTS.md` and the `Makefile`):
 
+- **Shape pass** (see "You own this code for its whole life") on every function you wrote or
+  substantially changed.
+- **Review your own diff for maintainability.** Run the probes in
+  [the pr-review maintainability reference](../pr-review/references/maintainability.md) against
+  your diff and fix what they find. A reviewer will run the same probes.
 - `make lint` — must pass. It runs `golangci-lint run --new-from-rev=main` **plus** `lint-proto`
   (api-linter), `lint-asn1` (asn1c), and the license-header check. Note the `--new-from-rev=main`:
   only your changes are linted, so write to the rules up front.
