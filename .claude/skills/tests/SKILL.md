@@ -121,6 +121,22 @@ Rules the linters enforce, so write to them up front:
   non-boolean condition): its callback receives a `require.TestingT`, so a timeout reports exactly
   which sub-assertion failed — including `test.RequireProtoEqual` and friends. `require.Eventually`
   takes a single `bool` and can only tell you the whole wait timed out.
+- **Inside an `Eventually` condition, never touch the outer `t`** — not `require`, not
+  `t.Fatalf`, not `t.Logf`. The condition runs on its own goroutine and may outlive the test,
+  where asserting on the test's own `T` panics the *whole test binary* instead of failing one
+  test; it also fails on the first transient error instead of retrying. Use
+  `require.EventuallyWithT` and assert on its `*assert.CollectT` (conventionally `ct`), or return
+  `false` from a `require.Eventually` condition. Give any helper the condition calls a
+  `require.TestingT` parameter (as `test.RequireProtoEqual` has) so the `ct` can be passed down.
+
+## Duplication in tests
+
+If the same 3+ lines of setup or assertions appear in two or more tests, extract a small
+`requireXxx(t, ...)` or `makeXxx(t, ...)` helper rather than copy-pasting. A repeated assertion
+block is a repeated *claim* about behavior; when that behavior changes you want one place to fix,
+not N copies that silently drift apart. Name the helper after what it verifies or builds
+(`requireBlockSignatures`), not after the first test that uses it. For cases that differ only in
+inputs, a table is the better fix (above).
 
 ## Coverage & scope
 

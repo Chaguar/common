@@ -67,7 +67,9 @@ Ground every finding in evidence. Before posting any comment:
 
 **Chain of Thought:** Write analysis to `PR_<NUMBER>_REVIEW.md` first:
 1. Read diff → Write analysis with findings, evidence locations, and confidence levels.
-2. Re-read and remove false positives.
+2. Re-read and remove false positives. Move each removed item to **Considered and Dropped** with
+   its reason; do not delete it. A maintainability finding you can't prove becomes a question
+   that names what you checked, not a deletion.
 3. Present the review to the user and **ask for explicit permission** before posting any comments to GitHub.
 4. Only post `gh` commands after the user approves.
 
@@ -83,21 +85,67 @@ gh pr diff <PR_NUMBER> --repo Chaguar/common
 ### 2. Create Local Review Document
 
 Write `PR_<NUMBER>_REVIEW.md` with: Summary, Scope Creep Check, Compliance Check (against
-`@AGENTS.md` and the `development`/`tests` skills), File-by-File Analysis,
-Architecture Impact, Security/Crypto Analysis, Proto/ASN.1 Compatibility, Config Consistency,
-Fabric-Provenance Check, Testing Recommendations, Documentation Impact.
+`@AGENTS.md` and the `development`/`tests` skills), File-by-File Analysis, **Removed Code**,
+Architecture Impact, **Design and Maintainability**, Security/Crypto Analysis, Proto/ASN.1
+Compatibility, Config Consistency, Fabric-Provenance Check, Testing Recommendations,
+Documentation Impact, **Considered and Dropped**.
 
-### 3. Request Permission to Post
+- **Removed Code** lists every removed or moved comment, check, and helper, with what each one
+  did and where (if anywhere) that now lives.
+- **Design and Maintainability** holds one result per probe from step 3, including "nothing found".
+- **Documentation Impact** holds the doc audit's findings from step 4 and the Documentation Impact
+  Review results, or "nothing stale".
+- **Considered and Dropped** lists every candidate finding you decided not to post, with the reason.
 
-Present the review document and ask: **"Ready to post this review to GitHub? (yes/no)"**. Do NOT proceed until the user explicitly approves. The user may request changes first.
+### 3. Maintainability Pass
 
-### 4. Post Summary Comment
+Run the probes in [references/maintainability.md](references/maintainability.md) as a **separate
+subagent with fresh context**. Give it:
+
+- the PR number;
+- the path of a checkout of the PR head;
+- the base ref;
+- the reference file.
+
+Do not give it your correctness findings or verdicts. A reviewer that has already judged the code
+correct tends to explain a design problem away instead of reporting it.
+
+Merge its results into the review document:
+
+- **Design and Maintainability:** one result per probe.
+- **Considered and Dropped:** every hit you decide not to post, with the reason.
+
+### 4. Documentation Audit
+
+Run the [`doc-audit`](../doc-audit/SKILL.md) skill as a **separate subagent with fresh context**,
+in its **report-only** mode. It needs nothing from step 3, so dispatch both subagents together.
+Give it:
+
+- the path of a checkout of the PR head;
+- the base ref, to use wherever the skill says `main` (a local `main` may be behind the PR's base).
+
+If the review may not build or run anything, also give it the PR's diff (the skill's Step 1 runs
+`git diff`); it skips Tier A and says so in its report.
+
+Merge its report into the review document:
+
+- **Documentation Impact:** every Must-fix and Review item. A stale generated file arrives as a
+  Must-fix item naming the command that regenerates it (`make proto`).
+- Post a Must-fix item as a comment on the line whose change made the doc stale, and a Review item
+  as a Minor comment with its suggested edit.
+- **Considered and Dropped:** every item you decide not to post, with the reason.
+
+### 5. Request Permission to Post
+
+Present the review document and ask: **"Ready to post this review to GitHub? (yes/no)"**. Do NOT proceed to steps 6-7 until the user explicitly approves. The user may request changes first.
+
+### 6. Post Summary Comment
 
 ```bash
 gh pr review <PR_NUMBER> --repo Chaguar/common --comment --body "<REVIEW_SUMMARY>"
 ```
 
-### 5. Post Inline Comments
+### 7. Post Inline Comments
 
 **Always batch all inline comments into a single API call.** Never post comments one by one.
 
@@ -202,6 +250,7 @@ with `%w`, missing period on a doc comment. Do NOT use for architectural or mult
 
 - ✅ New code uses `errors.New/Newf/Wrap/Wrapf` from `cockroachdb/errors`; context added via `fmt.Errorf` with `%w`.
 - ❌ Flag **new** imports of `github.com/pkg/errors` (banned by `depguard`); `%v`/`%s` where `%w` is meant; sentinel comparison with `==` instead of `errors.Is`.
+- ❌ Flag a second `errors.Wrap/Wrapf` on an error that already carries a stack trace; propagate it with `fmt.Errorf("context: %w", err)`.
 
 ### Code Simplicity & Fork Discipline
 
@@ -211,15 +260,19 @@ with `%w`, missing period on a doc comment. Do NOT use for architectural or mult
 
 ### Go Type Safety & Encapsulation
 
-- ✅ Structs over `map[string]interface{}` when the keys are known at compile time; internal-only methods kept unexported; single-use helpers inlined into their caller.
+- ✅ Structs over `map[string]interface{}` when the keys are known at compile time; internal-only methods kept unexported; a single-use helper has a distinct purpose or a complexity benefit.
 - ✅ `errors.Wrapf` preserves the error chain where a cause exists (don't drop it with a fresh `errors.Newf`).
-- ❌ Flag `map[string]interface{}` with a fixed key set; needlessly exported methods; single-call helpers that only add indirection.
+- ❌ Flag `map[string]interface{}` with a fixed key set; needlessly exported methods; single-call helpers that only fragment a cohesive step.
 
 ### Code Quality
 
 - ✅ Clear naming; doc comments end with a period (`godot`); reasoning comments for complex logic; **Apache-2.0 license header** on new files (`goheader`).
 - ✅ Reuse of `protoutil`/`common`/`utils` instead of re-implemented block/tx/crypto/hash plumbing.
 - ❌ Flag re-implemented helpers that already exist (e.g. block/metadata extraction in `protoutil`, hashing in `common/util`), missing license header on new files.
+
+### Code Organization and Readability
+
+- ✅ Code the PR writes follows the `development` skill's Code organization rules (ported files keep Fabric's layout; see the Fabric-Provenance Check).
 
 ### Naming Semantic Precision
 
@@ -309,7 +362,24 @@ When a PR optimizes a hot path or adds benchmarks (ASN.1 encoding, hashing, prot
 - ✅ Before/after numbers shown; `b.ReportAllocs()`; realistic, varied inputs (not the same value every iteration); a baseline to compare against.
 - ❌ Flag benchmarks that reuse identical data every iteration, missing allocation tracking, and optimizations claimed without benchmark evidence.
 
+### Memory Usage and GC Pressure
+
+Apply when a change affects per-block or per-transaction allocations, buffers, caches, or the
+lifetime of large objects (block storage, envelope and config unmarshalling, ASN.1 encoding). Every
+consumer of this library pays for these on its hot path, and a high allocation rate or a large live
+heap raises GC CPU cost and tail latency there.
+
+- Look for retained buffers or slice backing arrays, caches or maps that never shrink, extra copies,
+  and work whose result every caller discards.
+- Compare before and after with `-benchmem` or `b.ReportAllocs()` for `B/op` and `allocs/op` on a
+  representative payload (e.g. a full-size block, not a single transaction); use heap profiles
+  (`alloc_space` for churn, `inuse_space` for retention) when the source of growth is unclear.
+- If evidence is missing, request measurement rather than asserting a regression.
+
 ## Documentation Impact Review
+
+Step 4's audit finds docs the change made stale. This section covers what it does not: docs the
+change should have added or extended.
 
 | Documentation | Update When... |
 |---------------|----------------|
@@ -320,7 +390,7 @@ When a PR optimizes a hot path or adds benchmarks (ASN.1 encoding, hashing, prot
 | `.proto` comments | API changes need proto comments |
 | `.apilinter.yaml` | api-linter rule policy changes |
 
-Skip doc checks for: pure refactors, bug fixes restoring documented behavior, test-only changes, dependency bumps without behavior changes. (After a review, the `doc-audit` skill can do the full staleness sweep.)
+Skip this table, never step 4, for: pure refactors, bug fixes restoring documented behavior, test-only changes, dependency bumps without behavior changes.
 
 ## Reasoning Comments
 
@@ -340,14 +410,19 @@ internals.
 - [ ] `gh auth status` verified
 - [ ] Generated files excluded (`*.pb.go`, `*_grpc.pb.go`, `go.sum`, `mock(s)/**`); `protolator/**` reviewed as hand-written
 - [ ] All changed source files reviewed (including `.proto` and `.asn`)
-- [ ] Compliance: error handling, simplicity, type safety, linear flow, naming, license headers, fork discipline
+- [ ] Compliance: error handling, simplicity, type safety, linear flow, code organization, naming, license headers, fork discipline
 - [ ] Crypto/policy/MSP correctness applied
 - [ ] Proto backward compatibility + ASN.1 sync verified (if `.proto`/`Tx` changed)
 - [ ] Config chain consistency (struct → encoder → sample → docs → test) if config changed
 - [ ] Dependency audit (if `go.mod` changed)
 - [ ] Untrusted-input allocation bounds checked; benchmark methodology verified (if perf/benchmarks touched)
+- [ ] Memory bounds, allocations, and GC evidence checked for performance-sensitive changes
 - [ ] Test coverage: table-driven preferred, no new Ginkgo, proto fixtures used
 - [ ] Scope creep + Fabric-provenance checks done
-- [ ] Documentation impact cross-referenced
+- [ ] Maintainability pass run in a fresh subagent; every probe recorded in **Design and Maintainability**
+- [ ] New regression tests run on the base commit and shown to fail there
+- [ ] Removed and moved comments listed in **Removed Code**, each with where its reason now lives
+- [ ] Documentation audit run in a fresh subagent, report-only, and the Documentation Impact Review table checked for missing docs; both in **Documentation Impact**
+- [ ] Dropped candidates listed in **Considered and Dropped**
 - [ ] Local review document written FIRST; all findings verified via search
 - [ ] Summary + inline comments posted as `COMMENT` only; 3+ comments via JSON `--input`
